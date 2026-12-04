@@ -1,0 +1,23 @@
+#!/bin/sh
+H="raw.githubusercontent"
+D="com/Amplei4/xkeen-control/main"
+REPO="https://${H}.${D}"
+TMP="/tmp/xupdate_$$"
+mkdir -p "$TMP"
+
+echo "Скачивание обновлений из Amplei4/xkeen-control..."
+for F in bin/xui bin/xsub bin/xserver init.d/S98xui; do
+  NAME=$(basename "$F")
+  curl -fsSL "$REPO/$F" -o "$TMP/$NAME" || { echo "Ошибка загрузки $F"; rm -rf "$TMP"; exit 1; }
+done
+
+/opt/bin/python3 -m py_compile "$TMP/xui" "$TMP/xsub" || { echo "Ошибка синтаксиса! Отменено."; rm -rf "$TMP"; exit 1; }
+
+cp "$TMP/xui" "$TMP/xsub" "$TMP/xserver" /opt/bin/
+chmod +x /opt/bin/xui /opt/bin/xsub /opt/bin/xserver
+cp "$TMP/S98xui" /opt/etc/init.d/S98xui
+chmod +x /opt/etc/init.d/S98xui
+
+rm -rf "$TMP"
+echo "Файлы успешно обновлены! Перезапуск веб-панели..."
+/opt/etc/init.d/S98xui restart

@@ -1,0 +1,136 @@
+{
+  "burstObservatory": {
+    "subjectSelector": [
+      "NODE-1",
+      "NODE-2",
+      "NODE-3",
+      "NODE-4"
+    ],
+    "pingConfig": {
+      "destination": "https://cp.cloudflare.com/generate_204",
+      "connectivity": "https://cp.cloudflare.com/generate_204",
+      "interval": "5m",
+      "sampling": 10,
+      "timeout": "5s"
+    }
+  },
+  "routing": {
+    "balancers": [
+      {
+        "tag": "vpn-balancer",
+        "selector": [
+          "NODE-1",
+          "NODE-2",
+          "NODE-3",
+          "NODE-4"
+        ],
+        "strategy": {
+          "type": "leastPing"
+        }
+      }
+    ],
+    "rules": [
+      {
+        "inboundTag": [
+          "api-in"
+        ],
+        "outboundTag": "api"
+      },
+      {
+        "inboundTag": [
+          "socks-local"
+        ],
+        "balancerTag": "vpn-balancer"
+      },
+      {
+        "inboundTag": [
+          "redirect",
+          "tproxy"
+        ],
+        "balancerTag": "vpn-balancer",
+        "domain": [
+          "domain:example.com"
+        ]
+      },
+      {
+        "inboundTag": [
+          "redirect",
+          "tproxy"
+        ],
+        "balancerTag": "vpn-balancer",
+        "ip": [
+          "192.168.20.0/22"
+        ]
+      },
+      {
+        "inboundTag": [
+          "redirect",
+          "tproxy"
+        ],
+        "outboundTag": "block",
+        "network": "udp",
+        "port": "135,137,138,139"
+      },
+      {
+        "inboundTag": [
+          "redirect",
+          "tproxy"
+        ],
+        "outboundTag": "block",
+        "domain": [
+          "domain:example.us",
+        ]
+      },
+      {
+        "inboundTag": [
+          "redirect",
+          "tproxy"
+        ],
+        "outboundTag": "block",
+        "network": "udp",
+        "port": "443",
+        "ip": [
+          "domain:example.br"
+        ]
+      },
+      {
+        "inboundTag": [
+          "redirect",
+          "tproxy"
+        ],
+        "outboundTag": "direct",
+        "ip": [
+          "109.207.0.0/20"
+        ]
+      },
+      {
+        "inboundTag": [
+          "redirect",
+          "tproxy"
+        ],
+        "outboundTag": "direct",
+        "domain": [
+          "domain:gstatic.com"
+        ]
+      },
+      {
+        "inboundTag": [
+          "redirect",
+          "tproxy"
+        ],
+        "outboundTag": "direct",
+        "protocol": [
+          "bittorrent"
+        ]
+      },
+      {
+        "inboundTag": [
+          "redirect",
+          "tproxy"
+        ],
+        "outboundTag": "direct",
+        "network": "tcp,udp"
+      }
+    ]
+  }
+}

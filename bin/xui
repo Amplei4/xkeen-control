@@ -1,0 +1,370 @@
+#!/opt/bin/python3
+import os, sys, time, json, socket, subprocess
+os.environ["PATH"] = "/opt/sbin:/opt/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+
+PORT = 8765
+SUBS_JSON = "/opt/etc/xray/subs.json"
+SUBS_FILE = "/opt/etc/xray/subs.txt"
+COUNTRIES_FILE = "/opt/etc/xray/countries.txt"
+METRICS_FILE = "/tmp/xserver_metrics.json"
+COUNTRIES_FILE = "/opt/etc/xray/countries.txt"
+METRICS_FILE = "/tmp/xserver_metrics.json"
+STATIC_FILE = "/opt/etc/xray/04_outbounds_static.json"
+ROUTING_FILE = "/opt/etc/xray/configs/05_routing.json"
+LOG_FILE = "/opt/var/log/xray/error.log"
+
+def sh(cmd):
+    try:
+        return subprocess.check_output(cmd, shell=True, stderr=subprocess.STDOUT).decode("utf-8", "ignore")
+    except subprocess.CalledProcessError as e:
+        return e.output.decode("utf-8", "ignore")
+
+def unquote_plus(s):
+    s = s.replace("+", " ")
+    out = bytearray()
+    i = 0
+    while i < len(s):
+        if s[i] == "%" and i + 2 < len(s):
+            try:
+                out.append(int(s[i+1:i+3], 16))
+                i += 3
+                continue
+            except ValueError:
+                pass
+        out.extend(s[i].encode("utf-8"))
+        i += 1
+    return out.decode("utf-8", "ignore")
+
+
+
+
+def get_xray_ui():
+    running = bool(sh("pidof xray").strip())
+    if running:
+        st = '<span style="background:#14532d;color:#86efac;padding:3px 8px;border-radius:12px;font-size:12px;font-weight:600;">Xray: Запущен</span>'
+        btns = '<a class="btn orange sm" href="/?act=restart">Рестарт</a> <a class="btn sm" style="background:#991b1b;" href="/?act=stop">Стоп</a>'
+    else:
+        st = '<span style="background:#7f1d1d;color:#fca5a5;padding:3px 8px;border-radius:12px;font-size:12px;font-weight:600;">Xray: Остановлен</span>'
+        btns = '<a class="btn green sm" href="/?act=start">Старт Xray</a>'
+    return st, btns
+
+def get_cpu():
+    try:
+        def read_stat():
+            v = [int(x) for x in open("/proc/stat").readline().split()[1:8]]
+            return sum(v), v[3] + v[4]
+        t1, i1 = read_stat()
+        time.sleep(0.15)
+        t2, i2 = read_stat()
+        dt = max(1, t2 - t1)
+        pct = max(0, min(100, int(round((1.0 - (i2 - i1) / dt) * 100))))
+        col = "#22c55e" if pct < 60 else ("#f59e0b" if pct < 85 else "#ef4444")
+        return f'<span style="color:{col};font-weight:600;">{pct}%</span>'
+    except Exception:
+        return "—"
+
+def get_selectors():
+    try: return json.load(open(ROUTING_FILE)).get("routing", {}).get("balancers", [{}])[0].get("selector", [])
+    except Exception: return []
+
+def get_metrics():
+    try: return json.load(open(METRICS_FILE)) if os.path.exists(METRICS_FILE) else {}
+    except Exception: return {}
+
+def fmt_m(val, kind):
+    if not val: return '<span style="color:#475569;">—</span>'
+    if "ошибка" in val: return f'<span style="color:#ef4444;font-size:12px;">{val}</span>'
+    n = float(val.split()[0])
+    c = ("#22c55e" if n < 700 else ("#f59e0b" if n < 1500 else "#ef4444")) if kind == "ping" else ("#22c55e" if n >= 14 else ("#f59e0b" if n >= 7 else "#ef4444"))
+    return f'<span style="color:{c};font-weight:600;">{val}</span>'
+
+
+COUNTRY_NAMES = {
+    "NL": "Нидерланды", "DE": "Германия", "FR": "Франция", "AT": "Австрия",
+    "BG": "Болгария", "HR": "Хорватия", "IT": "Италия", "SK": "Словакия",
+    "PL": "Польша", "TR": "Турция", "FI": "Финляндия", "LT": "Литва",
+    "CZ": "Чехия", "ES": "Испания", "GB": "Великобритания", "SE": "Швеция",
+    "CH": "Швейцария", "US": "США", "BE": "Бельгия", "NO": "Норвегия",
+    "PT": "Португалия", "LV": "Латвия", "EE": "Эстония", "RO": "Румыния",
+    "HU": "Венгрия", "RS": "Сербия", "GR": "Греция", "IE": "Ирландия",
+    "DK": "Дания", "CA": "Канада", "KZ": "Казахстан", "AE": "ОАЭ",
+    "SG": "Сингапур", "JP": "Япония", "HK": "Гонконг", "IL": "Израиль", "AR": "Аргентина", "AU": "Австралия", "BR": "Бразилия", "CO": "Колумбия", "KR": "Южная Корея", "MX": "Мексика", "MY": "Малайзия", "NG": "Нигерия", "PE": "Перу", "UA": "Украина", "ZA": "ЮАР", "IN": "Индия", "ID": "Индонезия", "TH": "Таиланд", "VN": "Вьетнам", "CL": "Чили", "TW": "Тайвань", "AM": "Армения", "GE": "Грузия", "MD": "Молдова", "UZ": "Узбекистан", "BY": "Беларусь"
+}
+
+def render_subs_tab(out_box, add_new=False):
+    subs = json.load(open(SUBS_JSON)) if os.path.exists(SUBS_JSON) else []
+    if add_new:
+        subs.append({"prefix": "", "url": "", "available": [], "selected": []})
+    cards = ""
+    for i, sub in enumerate(subs):
+        pref, url = sub.get("prefix", ""), sub.get("url", "")
+        avail, sel = sub.get("available", []), set(sub.get("selected", []))
+        c_html = ""
+        if avail:
+            boxes = ""
+            for c in avail:
+                title = COUNTRY_NAMES.get(c, c)
+                chk = "checked" if c in sel else ""
+                boxes += f'<label style="display:inline-flex;align-items:center;gap:5px;background:#0f172a;border:1px solid #334155;padding:4px 8px;border-radius:6px;font-size:12px;cursor:pointer;">'
+                boxes += f'<input type="checkbox" class="sc-{i}" name="c_{i}" value="{c}" {chk}> {title} <span style="color:#64748b;">({c})</span></label>'
+            c_html = f'<div style="margin-top:10px;padding-top:10px;border-top:1px solid #1e293b;">'
+            c_html += f'<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">'
+            c_html += f'<span style="font-size:12px;color:#94a3b8;">Доступные страны ({len(avail)}):</span>'
+            c_html += f'<div style="display:flex;gap:8px;"><button type="button" class="btn sm" style="background:#1e3a8a;color:#93c5fd;padding:3px 8px;" onclick="this.nextElementSibling.querySelector(&quot;input&quot;).checked=false;Array.from(document.getElementsByClassName(&quot;sc-{i}&quot;)).forEach(c=>c.checked=/^(NL|DE|FR|AT|BG|HR|IT|SK|PL|TR|FI|LT)$/.test(c.value))">Рекомендуемые</button>'
+            c_html += f'<label style="font-size:12px;color:#93c5fd;cursor:pointer;"><input type="checkbox" onclick="document.querySelectorAll(\'.sc-{i}\').forEach(x=>x.checked=this.checked)"> Все</label></div></div>'
+            c_html += f'<div style="display:flex;flex-wrap:wrap;gap:6px;">{boxes}</div></div>'
+        else:
+            c_html = '<div style="margin-top:6px;font-size:12px;color:#64748b;">Одиночный узел или новая подписка (нажмите «Сохранить и обновить» для сканирования).</div>'
+
+        cards += f'<div class="sub-card" style="background:#020617;border:1px solid #334155;border-radius:10px;padding:12px;margin-bottom:12px;">'
+        cards += f'<input type="hidden" name="s_idx" value="{i}"><div style="display:flex;gap:8px;align-items:center;">'
+        cards += f'<input class="inp" style="width:150px;flex-shrink:0;" type="text" name="s_pref_{i}" value="{pref}" placeholder="Префикс">'
+        cards += f'<input class="inp" type="text" name="s_url_{i}" value="{url}" oninput="autoPref(this)" placeholder="https://... или vless://...">'
+        cards += f'<button type="button" class="btn sm" style="background:#991b1b;flex-shrink:0;" onclick="this.closest(\'.sub-card\').remove()">✕</button></div>{c_html}</div>'
+
+    h = '<form method="POST" action="/?tab=subs&act=save_subs"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">'
+    h += '<span style="color:#94a3b8;font-size:13px;font-weight:600;">Поставщики подписок и их страны:</span>'
+    h += '<a class="btn sm" style="background:#334155;" href="/?tab=subs&add=1">+ Добавить поставщика</a></div>'
+    h += f'<div id="subsList">{cards}</div><button class="btn green" type="submit">Сохранить и обновить (xsub)</button></form>{out_box}'
+    h += '''<script>
+    let nextIdx = 100;
+    function recSub(i){ const r = new Set(["NL","DE","FR","AT","BG","HR","IT","SK","PL","TR","FI","LT"]); document.querySelectorAll(".sc-"+i).forEach(c=>c.checked=r.has(c.value)); }
+    function autoPref(inp){
+      const pInp = inp.closest(".sub-card").querySelector("input[name^=s_pref_]");
+      if(!pInp || pInp.value.trim() !== "") return;
+      const val = inp.value.trim(), idx = val.lastIndexOf("#");
+      if(idx !== -1 && idx < val.length - 1){
+        let n = decodeURIComponent(val.slice(idx+1)).trim().replace(/[-_][A-Z]{2}$/, "").replace(/[^a-zA-Z0-9_-]/g, "");
+        if(n) pInp.value = n;
+      }
+    }
+    function addSubCard(){
+      const i = nextIdx++, d = document.createElement("div");
+      d.className = "sub-card"; d.style.cssText = "background:#020617;border:1px solid #334155;border-radius:10px;padding:12px;margin-bottom:12px;";
+      d.innerHTML = `<input type="hidden" name="s_idx" value="${i}"><div style="display:flex;gap:8px;align-items:center;"><input class="inp" style="width:150px;flex-shrink:0;" type="text" name="s_pref_${i}" placeholder="Префикс"><input class="inp" type="text" name="s_url_${i}" oninput="autoPref(this)" placeholder="https://... или vless://..."><button type="button" class="btn sm" style="background:#991b1b;flex-shrink:0;" onclick="this.closest('.sub-card').remove()">✕</button></div><div style="m
+      document.getElementById("subsList").appendChild(d);
+    }
+    </script>'''
+    return h
+
+def render_page(tab="servers", msg="", cmd_out="", add_new=False):
+    raw = sh("/opt/bin/xserver")
+    mode = "РУЧНОЙ" if "РУЧНОЙ" in raw else "АВТО"
+    active = ""
+    selectors = get_selectors()
+    metrics = get_metrics()
+    selectors = get_selectors()
+    metrics = get_metrics()
+    rows = ""
+    for line in raw.splitlines():
+        if line.startswith("Активен :"):
+            active = line.split(":", 1)[1].strip()
+        elif ":" in line and "МБ" in line:
+            tag, rest = [x.strip() for x in line.split(":", 1)]
+            mb = rest.split()[0]
+            is_act = ("АКТИВЕН" in rest) or ("ВЫБРАН ВРУЧНУЮ" in rest)
+            bg = ' style="background:rgba(59,130,246,0.18);"' if is_act else ""
+            in_pool = any(tag.startswith(sel) for sel in selectors)
+            chk = "checked" if in_pool else ""
+            st = '<b style="color:#22c55e;">Активен</b>' if is_act else ('<span style="color:#cbd5e1;">В пуле</span>' if in_pool else '<span style="color:#64748b;">Откл.</span>')
+            m = metrics.get(tag, {})
+            rows += f'<tr{bg}><td><input type="checkbox" class="pchk" name="pool" value="{tag}" {chk} style="width:16px;height:16px;cursor:pointer;"></td><td><b>{tag}</b></td><td>{fmt_m(m.get("ping",""),"ping")}</td><td>{fmt_m(m.get("speed",""),"speed")}</td><td>{mb} МБ</td><td>{st}</td><td><a class="btn sm" href="/?act=select&tag={tag}">Выбрать</a></td></tr>'
+
+    x_st, x_btns = get_xray_ui()
+    mem = sh("awk '/MemTotal:/ {t=$2} /MemAvailable:/ {a=$2} END {printf \"%d / %d МБ\", (t-a)/1024, t/1024}' /proc/meminfo").strip()
+    badge_cls = "manual" if mode == "РУЧНОЙ" else "auto"
+    notice = f'<div class="notice">{msg}</div>' if msg else ""
+    out_box = f'<details open style="margin-bottom:12px;"><summary style="cursor:pointer;color:#93c5fd;font-weight:600;user-select:none;padding:6px 0;">Результаты выполнения (свернуть/развернуть)</summary><pre style="margin-top:6px;">{cmd_out}</pre></details>' if cmd_out else ""
+
+    body = ""
+    if tab == "servers":
+        body = f"""
+        <form method="POST" action="/?tab=servers&act=save_pool">
+        <div class="toolbar">
+          <a class="btn green" href="/?act=auto">Автовыбор</a>
+          <button class="btn" style="background:#0284c7;" type="submit">Сохранить пул</button>
+          <a class="btn" href="/?act=ping" onclick="this.textContent='Замер пинга...'">Ping</a>
+          <a class="btn" href="/?act=speed" onclick="this.textContent='Замер скорости...'">Speed</a>
+          <a class="btn" style="background:#7c3aed;" href="/?act=check_sites" onclick="this.textContent='Тест...'">Тест IG / YT</a>
+          <a class="btn gray" href="/">Обновить</a>
+        </div>
+        {out_box}
+        <div style="overflow-x:auto;"><table><thead><tr><th style="width:32px;"><input type="checkbox" style="width:16px;height:16px;cursor:pointer;" onclick="document.querySelectorAll('.pchk').forEach(c=>c.checked=this.checked)"></th><th>Сервер</th><th>Пинг</th><th>Скорость</th><th>Трафик</th><th>Статус</th><th>Действие</th></tr></thead><tbody>{rows}</tbody></table></div>
+        </form>"""
+    elif tab == "subs":
+        body = render_subs_tab(out_box, add_new)
+    elif tab == "static":
+        txt = open(STATIC_FILE).read() if os.path.exists(STATIC_FILE) else ""
+        body = f'<form method="POST" action="/?tab=static&act=save_static"><textarea name="content">{txt}</textarea><div class="toolbar" style="margin-top:10px;"><button class="btn green" type="submit">Сохранить и применить</button></div></form>'
+    elif tab == "routing":
+        txt = open(ROUTING_FILE).read() if os.path.exists(ROUTING_FILE) else ""
+        body = f'<form method="POST" action="/?tab=routing&act=save_routing"><textarea name="content" style="height:380px;">{txt}</textarea><div class="toolbar" style="margin-top:10px;"><button class="btn green" type="submit">Сохранить и перезапустить</button></div></form>'
+    elif tab == "logs":
+        logs = sh(f"tail -n 45 {LOG_FILE} 2>/dev/null") or "Лог пуст"
+        body = f'<div class="toolbar"><a class="btn sm" href="/?tab=logs">Обновить</a></div><pre>{logs}</pre>'
+
+    return f"""<!DOCTYPE html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>XKeen Control</title>
+<style>
+  body{{font-family:system-ui,sans-serif;background:#0f172a;color:#f8fafc;margin:0;padding:16px}}
+  .wrap{{max-width:900px;margin:0 auto}}
+  .header{{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:16px;background:#1e293b;padding:14px 18px;border-radius:12px;border:1px solid #334155}}
+  .badge{{font-size:12px;padding:4px 10px;border-radius:20px;color:#fff;font-weight:600;margin-left:8px}}
+  .auto{{background:#15803d}} .manual{{background:#b45309}}
+  .tabs{{display:flex;gap:8px;margin-bottom:16px;flex-wrap:wrap}}
+  .tab{{background:#1e293b;color:#94a3b8;border:1px solid #334155;padding:8px 16px;border-radius:8px;text-decoration:none;font-weight:600;font-size:14px}}
+  .tab.on{{background:#3b82f6;color:#fff;border-color:#3b82f6}}
+  .card{{background:#1e293b;border:1px solid #334155;border-radius:12px;padding:16px}}
+  .btn{{background:#3b82f6;color:#fff;border:none;padding:8px 14px;border-radius:8px;cursor:pointer;font-weight:600;font-size:13px;text-decoration:none;display:inline-block}}
+  .green{{background:#22c55e;color:#052e16}} .orange{{background:#f59e0b;color:#451a03}} .gray{{background:#334155}}
+  .sm{{padding:5px 10px;font-size:12px}}
+  table{{width:100%;border-collapse:collapse;margin-top:10px}}
+  th,td{{text-align:left;padding:10px 8px;border-bottom:1px solid #334155;font-size:14px}}
+  th{{color:#94a3b8}}
+  textarea{{width:100%;box-sizing:border-box;height:260px;background:#020617;color:#e2e8f0;border:1px solid #334155;border-radius:8px;padding:12px;font-family:monospace;font-size:13px}}
+  .inp{{width:100%;box-sizing:border-box;background:#020617;color:#e2e8f0;border:1px solid #334155;border-radius:6px;padding:8px;font-family:monospace;font-size:13px}}pre{{background:#020617;padding:12px;border-radius:8px;overflow-x:auto;font-size:13px;color:#cbd5e1;border:1px solid #334155;white-space:pre-wrap}}
+  .toolbar{{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px}}
+  .notice{{background:#1e3a8a;border:1px solid #3b82f6;padding:10px 14px;border-radius:8px;margin-bottom:14px;font-size:14px}}
+</style></head><body><div class="wrap">
+  <div class="header">
+    <div><b style="font-size:18px;">XKeen Control</b><span class="badge {badge_cls}">{mode}: {active}</span></div>
+    <div style="display:flex;gap:10px;align-items:center;"><span style="font-size:12px;color:#94a3b8;">CPU: {get_cpu()} &nbsp;|&nbsp; ОЗУ: {mem}</span>{x_st} {x_btns} <a class="btn sm" style="background:#334155;" href="/?act=update_git">Обновить с GitHub</a></div>
+  </div>
+  {notice}
+  <div class="tabs">
+    <a class="tab {'on' if tab=='servers' else ''}" href="/?tab=servers">Серверы и тесты</a>
+    <a class="tab {'on' if tab=='subs' else ''}" href="/?tab=subs">Подписки (xsub)</a>
+    <a class="tab {'on' if tab=='static' else ''}" href="/?tab=static">Свой VPS</a>
+    <a class="tab {'on' if tab=='routing' else ''}" href="/?tab=routing">Маршруты</a>
+    <a class="tab {'on' if tab=='logs' else ''}" href="/?tab=logs">Логи</a>
+  </div>
+  <div class="card">{body}</div>
+</div></body></html>"""
+
+def handle_request(conn):
+    conn.settimeout(5)
+    try:
+        data = b""
+        while b"\r\n\r\n" not in data:
+            chunk = conn.recv(4096)
+            if not chunk:
+                break
+            data += chunk
+        if not data:
+            return
+        head, body = data.split(b"\r\n\r\n", 1)
+        lines = head.decode("utf-8", "ignore").splitlines()
+        full_path = lines[0].split()[1]
+        clen = 0
+        for l in lines[1:]:
+            if l.lower().startswith("content-length:"):
+                clen = int(l.split(":", 1)[1].strip())
+        while len(body) < clen:
+            chunk = conn.recv(4096)
+            if not chunk:
+                break
+            body += chunk
+
+        path, _, qstr = full_path.partition("?")
+        if path == "/favicon.ico":
+            conn.sendall(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
+            return
+
+        qs = {}
+        for p in qstr.split("&"):
+            if "=" in p:
+                k, v = p.split("=", 1)
+                qs[k] = unquote_plus(v)
+
+        tab = qs.get("tab", "servers")
+        act = qs.get("act", "")
+        msg, cmd_out = "", ""
+
+        if act == "select":
+            msg = sh(f"/opt/bin/xserver {qs.get('tag', '')}").strip()
+        elif act == "auto":
+            msg = sh("/opt/bin/xserver auto").strip()
+        elif act == "start":
+            sh("xkeen -start")
+            msg = "XKeen запущен"
+        elif act == "stop":
+            sh("xkeen -stop")
+            msg = "XKeen остановлен"
+        elif act == "restart":
+            sh("xkeen -restart")
+            msg = "XKeen перезапущен"
+        elif act == "update_git":
+            cmd_out = sh("/opt/bin/xupdate")
+            msg = "Обновление с GitHub выполнено! Обновите страницу через 3 секунды."
+        elif act == "ping":
+            cmd_out = sh("/opt/bin/xserver ping")
+        elif act == "speed":
+            cmd_out = sh("/opt/bin/xserver speed")
+        elif act == "check_sites":
+            ig = sh('/opt/bin/curl -I -s -L -m 8 -x socks5h://127.0.0.1:10808 -w "HTTP %{http_code} (%{time_total}s)" -o /dev/null https://instagram.com').strip()
+            yt = sh('/opt/bin/curl -I -s -L -m 8 -x socks5h://127.0.0.1:10808 -w "HTTP %{http_code} (%{time_total}s)" -o /dev/null https://youtube.com').strip()
+            cmd_out = f"Проверка (127.0.0.1:10808):\nInstagram : {ig}\nYouTube   : {yt}"
+        elif body:
+            form, pool_list, s_indices, c_map = {}, [], [], {}
+            for p in body.decode("utf-8", "ignore").split("&"):
+                if "=" in p:
+                    k, v = p.split("=", 1)
+                    val = unquote_plus(v)
+                    form[k] = val
+                    if k == "pool": pool_list.append(val)
+                    elif k == "s_idx": s_indices.append(val)
+                    elif k.startswith("c_"): c_map.setdefault(k[2:], []).append(val)
+            content = form.get("content", "")
+            if act == "save_pool":
+                if not pool_list: msg = "Ошибка: выберите хотя бы один сервер!"
+                else:
+                    robj = json.load(open(ROUTING_FILE))
+                    if "burstObservatory" in robj: robj["burstObservatory"]["subjectSelector"] = pool_list
+                    if "routing" in robj and "balancers" in robj["routing"]: robj["routing"]["balancers"][0]["selector"] = pool_list
+                    json.dump(robj, open(ROUTING_FILE, "w"), indent=2, ensure_ascii=False)
+                    sh("xkeen -restart")
+                    msg = f"Пул обновлен ({len(pool_list)} серв.) и Xray перезапущен!"
+            elif act == "save_subs":
+                old_subs = json.load(open(SUBS_JSON)) if os.path.exists(SUBS_JSON) else []
+                new_subs = []
+                for idx_s in s_indices:
+                    pr, ur = form.get(f"s_pref_{idx_s}", "").strip(), form.get(f"s_url_{idx_s}", "").strip()
+                    if not ur: continue
+                    base_u = ur.split("#", 1)[0].strip()
+                    if pr: ur = f"{base_u}#{pr.rstrip('-_')}"
+                    avail = old_subs[int(idx_s)].get("available", []) if (idx_s.isdigit() and int(idx_s) < len(old_subs) and old_subs[int(idx_s)].get("url", "").split("#", 1)[0].strip() == base_u) else []
+                    new_subs.append({"prefix": pr, "url": ur, "available": avail, "selected": c_map.get(idx_s, [])})
+                json.dump(new_subs, open(SUBS_JSON, "w"), indent=2, ensure_ascii=False)
+                cmd_out = sh("/opt/bin/xsub")
+                msg = "Поставщики подписок, страны и балансировщик обновлены!"
+            elif act in ("save_static", "save_routing"):
+                fname = STATIC_FILE if act == "save_static" else ROUTING_FILE
+                try:
+                    obj = json.loads(content)
+                    with open(fname, "w") as f:
+                        json.dump(obj, f, indent=2, ensure_ascii=False)
+                    sh("/opt/bin/xsub" if act == "save_static" else "xkeen -restart")
+                    msg = "JSON проверен, сохранен и применен!"
+                except Exception as e:
+                    msg = f"Ошибка синтаксиса JSON: {e}"
+
+        html = render_page(tab, msg, cmd_out, qs.get("add") == "1").encode("utf-8")
+        header = f"HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {len(html)}\r\nConnection: close\r\n\r\n".encode("utf-8")
+        conn.sendall(header + html)
+    except Exception:
+        pass
+    finally:
+        conn.close()
+
+def main():
+    srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    srv.bind(("0.0.0.0", PORT))
+    srv.listen(5)
+    while True:
+        conn, _ = srv.accept()
+        handle_request(conn)
+
+if __name__ == "__main__":
+    main()

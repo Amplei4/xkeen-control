@@ -1,0 +1,23 @@
+{
+  "api": {
+    "tag": "api",
+    "services": [
+      "HandlerService",
+      "RoutingService",
+      "StatsService",
+      "ObservatoryService"
+    ]
+  },
+  "stats": {},
+  "inbounds": [
+    {
+      "tag": "api-in",
+      "listen": "127.0.0.1",
+      "port": 10085,
+      "protocol": "dokodemo-door",
+      "settings": {
+        "address": "127.0.0.1"
+      }
+    }
+  ]
+}
