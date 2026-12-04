@@ -1,0 +1,178 @@
+#!/opt/bin/python3
+import os, re, sys, json, base64, subprocess
+
+SUBS_TXT = "/opt/etc/xray/subs.txt"
+COUNTRIES_TXT = "/opt/etc/xray/countries.txt"
+SUBS_JSON = "/opt/etc/xray/subs.json"
+STATIC_FILE = "/opt/etc/xray/04_outbounds_static.json"
+OUT_FILE = "/opt/etc/xray/configs/04_outbounds.json"
+ROUTING_FILE = "/opt/etc/xray/configs/05_routing.json"
+REC_CODES = {"NL", "DE", "FR", "AT", "BG", "HR", "IT", "SK", "PL", "TR", "FI", "LT"}
+
+def unquote(s):
+    return re.sub(r'(?:%[0-9a-fA-F]{2})+', lambda m: bytes.fromhex(m.group(0).replace('%', '')).decode('utf-8', 'ignore'), s)
+
+def flag_to_code(text):
+    chars = [chr(ord(c) - 0x1F1E6 + ord('A')) for c in text if 0x1F1E6 <= ord(c) <= 0x1F1FF]
+    return "".join(chars[:2]) if len(chars) >= 2 else ""
+
+def detect_code(raw_name):
+    name = unquote(raw_name).strip() if raw_name else ""
+    code = flag_to_code(name)
+    if code:
+        return code
+    m = re.search(r'(?:^|[\s_\-\[\(])([A-Z]{2})(?:$|[\s_\-\]\)\d])', name)
+    if m and m.group(1) not in ("VL", "WS", "H2", "RU"):
+        return m.group(1)
+    return ""
+
+def make_tag(raw_name, prefix, code, fallback):
+    name = unquote(raw_name).strip() if raw_name else ""
+    if prefix:
+        p = prefix.rstrip("-_")
+        sep = "_" if prefix.endswith("_") else "-"
+        if code:
+            return f"{p}{sep}{code}"
+        if name:
+            clean_n = re.sub(r'[^a-zA-Z0-9_\-]', '-', name).strip('-_')
+            if not clean_n.lower().startswith(p.lower()):
+                return f"{p}{sep}{clean_n}" if clean_n else p
+            return clean_n
+        return p
+    clean = re.sub(r'[^a-zA-Z0-9_\-]', '-', name)
+    clean = re.sub(r'-+', '-', clean).strip('-_')
+    return clean if clean else fallback
+
+def parse_vless(uri, prefix, allowed_set, found_codes, idx):
+    uri = uri.strip()
+    if not uri.startswith("vless://"):
+        return None
+    rest = uri[8:]
+    frag = ""
+    if "#" in rest:
+        rest, frag = rest.split("#", 1)
+        frag = frag.rsplit("#", 1)[-1]
+    query_str = ""
+    if "?" in rest:
+        rest, query_str = rest.split("?", 1)
+    if "@" not in rest:
+        return None
+    uuid, hostport = rest.split("@", 1)
+    if ":" in hostport:
+        host, port_s = hostport.rsplit(":", 1)
+        port = int(port_s) if port_s.isdigit() else 443
+    else:
+        host, port = hostport, 443
+
+    if "Whitelist" in unquote(frag):
+        return None
+    code = detect_code(frag)
+    if code and code != "RU" and code not in found_codes:
+        found_codes.append(code)
+    if code == "RU" or (allowed_set is not None and code and code not in allowed_set):
+        return None
+
+    q = {k: unquote(v) for p in query_str.split("&") if "=" in p for k, v in [p.split("=", 1)]}
+    get = lambda k, d="": q.get(k, d)
+    tag = make_tag(frag, prefix, code, f"Sub-Node-{idx}")
+    net, sec, flow, alpn = get("type", "tcp"), get("security", "none"), get("flow", ""), get("alpn", "")
+    user = {"id": uuid, "encryption": get("encryption", "none")}
+    if flow:
+        user["flow"] = flow
+    stream = {"network": net, "security": sec, "sockopt": {"mark": 255}}
+    if sec == "reality":
+        stream["realitySettings"] = {"fingerprint": get("fp", "chrome"), "serverName": get("sni", ""), "publicKey": get("pbk", ""), "shortId": get("sid", ""), "spiderX": get("spx", "")}
+    elif sec == "tls":
+        t_set = {"fingerprint": get("fp", "chrome"), "serverName": get("sni", host)}
+        if alpn:
+            t_set["alpn"] = [a.strip() for a in alpn.split(",") if a.strip()]
+        stream["tlsSettings"] = t_set
+    if net == "grpc":
+        stream["grpcSettings"] = {"serviceName": get("serviceName", "")}
+    elif net == "ws":
+        stream["wsSettings"] = {"path": get("path", "/")}
+        if get("host"):
+            stream["wsSettings"]["host"] = get("host")
+    elif net == "xhttp":
+        stream["xhttpSettings"] = {"path": get("path", "/"), "mode": get("mode", "auto")}
+    return {"tag": tag, "protocol": "vless", "settings": {"vnext": [{"address": host, "port": port, "users": [user]}]}, "streamSettings": stream}
+
+def fetch_lines(sub_url):
+    clean_url = sub_url.split("#", 1)[0].strip()
+    if clean_url.startswith("vless://"):
+        return [sub_url]
+    out = subprocess.check_output(["curl", "-s", "-L", "-A", "v2rayN/6.40", "--connect-timeout", "10", "-m", "20", clean_url], stderr=subprocess.DEVNULL).decode("utf-8", "ignore").strip()
+    if "vless://" not in out and out:
+        out = base64.b64decode(out + "=" * (-len(out) % 4)).decode("utf-8", "ignore")
+    return [line.strip() for line in out.splitlines() if line.strip().startswith("vless://")]
+
+def load_subs():
+    if os.path.exists(SUBS_JSON):
+        return json.load(open(SUBS_JSON))
+    items = []
+    def_sel = sorted(list(REC_CODES))
+    if os.path.exists(COUNTRIES_TXT):
+        def_sel = [c.strip().upper() for c in open(COUNTRIES_TXT).read().replace(",", " ").split() if c.strip()]
+    if os.path.exists(SUBS_TXT):
+        for raw in open(SUBS_TXT):
+            l = raw.strip()
+            if not l or l.startswith("#"): continue
+            pref, url = [x.strip() for x in l.split("|", 1)] if "|" in l else (l.rsplit("#", 1)[1].strip() if "#" in l else "", l)
+            items.append({"prefix": pref, "url": url, "available": [], "selected": def_sel})
+    return items
+
+def main():
+    subs = load_subs()
+    if not subs:
+        print("Список подписок пуст.")
+        sys.exit(1)
+    new_nodes, seen_tags, active_prefixes, idx = [], set(), [], 1
+    for sub in subs:
+        pref, url = sub.get("prefix", "").strip(), sub.get("url", "").strip()
+        if not url: continue
+        if pref and "#" not in url:
+            url = f"{url}#{pref.rstrip('-_')}"
+            sub["url"] = url
+        if pref and pref not in active_prefixes:
+            active_prefixes.append(pref)
+        is_new = len(sub.get("available", [])) == 0
+        allowed_set = None if is_new else set(sub.get("selected", []))
+        found_codes = []
+        try:
+            for uri in fetch_lines(url):
+                node = parse_vless(uri, pref, allowed_set, found_codes, idx)
+                if node and node["tag"] not in seen_tags:
+                    seen_tags.add(node["tag"])
+                    new_nodes.append(node)
+                    idx += 1
+            sub["available"] = sorted(found_codes)
+            if is_new and found_codes:
+                rec = [c for c in found_codes if c in REC_CODES]
+                sub["selected"] = sorted(rec if rec else found_codes)
+                if len(found_codes) > len(sub["selected"]):
+                    sel_set = set(sub["selected"])
+                    new_nodes = [n for n in new_nodes if not n["tag"].startswith(pref.rstrip("-_")) or any(n["tag"].endswith(c) for c in sel_set)]
+        except Exception as e:
+            print(f"Ошибка загрузки {url[:40]}...: {e}")
+
+    json.dump(subs, open(SUBS_JSON, "w"), indent=2, ensure_ascii=False)
+    if not new_nodes:
+        print("Не удалось получить ни одного сервера.")
+        sys.exit(1)
+    static_nodes = json.load(open(STATIC_FILE)).get("outbounds", []) if os.path.exists(STATIC_FILE) else []
+    head = [o for o in static_nodes if o.get("tag") not in ("direct", "block")]
+    tail = [o for o in static_nodes if o.get("tag") in ("direct", "block")]
+    for o in head:
+        if o.get("tag") and o["tag"] not in active_prefixes:
+            active_prefixes.append(o["tag"])
+    json.dump({"outbounds": head + new_nodes + tail}, open(OUT_FILE, "w"), indent=2, ensure_ascii=False)
+    if active_prefixes and os.path.exists(ROUTING_FILE):
+        robj = json.load(open(ROUTING_FILE))
+        if "burstObservatory" in robj: robj["burstObservatory"]["subjectSelector"] = active_prefixes
+        if "routing" in robj and "balancers" in robj["routing"]: robj["routing"]["balancers"][0]["selector"] = active_prefixes
+        json.dump(robj, open(ROUTING_FILE, "w"), indent=2, ensure_ascii=False)
+    print(f"Записано {len(new_nodes)} серверов + {len(head)} постоянных. Префиксы: {', '.join(active_prefixes)}")
+    os.system("xkeen -restart")
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,206 @@
+#!/bin/sh
+
+CONF="/opt/etc/xray/configs/04_outbounds.json"
+API="127.0.0.1:10085"
+BALANCER="vpn-balancer"
+PING_URL="https://cp.cloudflare.com/generate_204"
+SPEED_URL="https://fsn1-speed.hetzner.com/100MB.bin"
+
+
+save_metric() {
+  /opt/bin/python3 -c "import json,os; f='/tmp/xserver_metrics.json'; d=json.load(open(f)) if os.path.exists(f) else {}; d.setdefault('$1',{})['$2']='$3'; json.dump(d,open(f,'w'))" 2>/dev/null
+}
+
+TAGS=$(awk '
+  /"tag"[[:space:]]*:/ {
+    line = $0
+    sub(/.*"tag"[[:space:]]*:[[:space:]]*"/, "", line)
+    sub(/".*/, "", line)
+    if (line != "" && line != "direct" && line != "block") {
+      print line
+    }
+  }
+' "$CONF")
+
+if [ "$1" = "help" ] || [ "$1" = "-h" ] || [ "$1" = "--help" ]; then
+  echo "Использование: xserver [команда]"
+  echo ""
+  echo "  (без параметров)  Мгновенный статус, режим и статистика трафика"
+  echo "  <ИМЯ_СЕРВЕРА>     Ручное переключение на указанный сервер"
+  echo "  auto              Возврат к автоматическому выбору (leastPing)"
+  echo "  ping              Замер реального отклика через VPN (generate_204)"
+  echo "  speed             Замер скорости скачивания (3 МБ, Hetzner DE)"
+  echo "  help              Показать эту справку"
+  exit 0
+fi
+
+if [ "$1" = "ping" ] || [ "$1" = "speed" ]; then
+  if [ -z "$TAGS" ]; then
+    echo "Не найдены прокси-серверы в $CONF"
+    exit 1
+  fi
+
+  TMP_CONF="/tmp/xray_test_$$.json"
+  INBOUNDS=""
+  RULES=""
+  PORT=10911
+  IDX=1
+
+  for TAG in $TAGS; do
+    [ "$IDX" -gt 1 ] && INBOUNDS="$INBOUNDS," && RULES="$RULES,"
+    INBOUNDS="$INBOUNDS
+      { \"tag\": \"t-in-$IDX\", \"listen\": \"127.0.0.1\", \"port\": $PORT, \"protocol\": \"socks\", \"settings\": { \"udp\": true } }"
+    RULES="$RULES
+        { \"type\": \"field\", \"inboundTag\": [\"t-in-$IDX\"], \"outboundTag\": \"$TAG\" }"
+    PORT=$((PORT + 1))
+    IDX=$((IDX + 1))
+  done
+
+  cat << JSON > "$TMP_CONF"
+{
+  "log": { "loglevel": "warning" },
+  "inbounds": [$INBOUNDS
+  ],
+  "routing": {
+    "rules": [$RULES
+    ]
+  }
+}
+JSON
+
+  xray run -c "$CONF" -c "$TMP_CONF" >/tmp/xray_test_$$.log 2>&1 &
+  XPID=$!
+  sleep 2
+
+  if ! kill -0 "$XPID" 2>/dev/null; then
+    echo "Ошибка запуска временного Xray:"
+    cat /tmp/xray_test_$$.log
+    rm -f "$TMP_CONF" /tmp/xray_test_$$.log
+    exit 1
+  fi
+
+  if [ "$1" = "ping" ]; then
+    echo "=== Замер реального отклика через VPN (generate_204) ==="
+    PORT=10911
+    for TAG in $TAGS; do
+      OUT=$(curl -k -s -L -o /dev/null -x "socks5h://127.0.0.1:$PORT" --connect-timeout 3 -m 5 -w "%{http_code}|%{time_starttransfer}" "$PING_URL" 2>/dev/null)
+      CODE=$(echo "$OUT" | cut -d'|' -f1)
+      SEC=$(echo "$OUT" | cut -d'|' -f2)
+
+      if [ "$CODE" = "204" ] || [ "$CODE" = "200" ] || [ "$CODE" = "301" ]; then
+        RES=$(echo "$SEC" | awk '{printf "%.1f мс", $1 * 1000}')
+      else
+        RES="ошибка ($CODE)"
+      fi
+      printf "%-15s : %s\n" "$TAG" "$RES"
+      save_metric "$TAG" "$1" "$RES"
+      PORT=$((PORT + 1))
+    done
+  else
+    echo "=== Замер скорости скачивания (3 МБ, Hetzner DE) ==="
+    PORT=10911
+    for TAG in $TAGS; do
+      OUT=$(curl -k -s -L -o /dev/null --range 0-3145727 -x "socks5h://127.0.0.1:$PORT" --connect-timeout 5 -m 15 -w "%{http_code}|%{speed_download}" "$SPEED_URL" 2>&1)
+      CODE=$(echo "$OUT" | cut -d'|' -f1)
+      SPEED=$(echo "$OUT" | cut -d'|' -f2)
+
+      if [ "$CODE" = "206" ] || [ "$CODE" = "200" ]; then
+        RES=$(echo "$SPEED" | awk '{printf "%.1f Мбит/с", ($1 * 8) / 1000000}')
+      else
+        RES="ошибка (HTTP $CODE)"
+      fi
+      printf "%-15s : %s\n" "$TAG" "$RES"
+      save_metric "$TAG" "$1" "$RES"
+      PORT=$((PORT + 1))
+    done
+  fi
+
+  kill "$XPID" 2>/dev/null
+  rm -f "$TMP_CONF" /tmp/xray_test_$$.log
+  exit 0
+fi
+
+if [ "$1" = "auto" ]; then
+  ERR=$(xray api bo --server="$API" -b "$BALANCER" -r 2>&1)
+  if [ $? -eq 0 ]; then
+    echo "Режим переключен на АВТО (leastPing)."
+  else
+    echo "Ошибка API: $ERR"
+  fi
+  exit 0
+fi
+
+TARGET=""
+if [ "$1" = "set" ] && [ -n "$2" ]; then
+  TARGET="$2"
+elif [ -n "$1" ]; then
+  TARGET="$1"
+fi
+
+if [ -n "$TARGET" ]; then
+  MATCH=""
+  for TAG in $TAGS; do
+    if [ "$TAG" = "$TARGET" ]; then
+      MATCH="$TAG"
+      break
+    fi
+  done
+
+  if [ -z "$MATCH" ]; then
+    echo "Ошибка: сервер '$TARGET' не найден в $CONF"
+    echo "Доступные серверы:"
+    echo "$TAGS" | sed 's/^/  - /'
+    exit 1
+  fi
+
+  ERR=$(xray api bo --server="$API" -b "$BALANCER" "$MATCH" 2>&1)
+  if [ $? -eq 0 ]; then
+    echo "Балансировщик вручную переключен на: $MATCH"
+    echo "(Для возврата к автовыбору выполните: xserver auto)"
+  else
+    echo "Ошибка API: $ERR"
+  fi
+  exit 0
+fi
+
+BI_OUT=$(xray api bi --server="$API" "$BALANCER" 2>/dev/null)
+STATS_OUT=$(xray api statsquery --server="$API" -pattern "outbound>>>" 2>/dev/null)
+
+OVERRIDE=$(echo "$BI_OUT" | awk '
+  /- Selecting Override:/ { f=1; next }
+  f && /^[[:space:]]*1/ { sub(/^[[:space:]]*1[[:space:]]*/, "", $0); gsub(/[[:space:]]+$/, "", $0); print $0; exit }
+')
+
+SELECTED=$(echo "$BI_OUT" | awk '
+  /- Selects:/ { f=1; next }
+  f && /^[[:space:]]*1/ { sub(/^[[:space:]]*1[[:space:]]*/, "", $0); gsub(/[[:space:]]+$/, "", $0); print $0; exit }
+')
+
+echo "=== Статус Xray ($BALANCER) ==="
+if [ -n "$OVERRIDE" ]; then
+  echo "Режим   : РУЧНОЙ (Override)"
+  echo "Активен : $OVERRIDE"
+else
+  echo "Режим   : АВТО (leastPing)"
+  echo "Активен : ${SELECTED:-определяется...}"
+fi
+
+echo ""
+echo "=== Трафик по профилям ==="
+for TAG in $TAGS; do
+  BYTES=$(echo "$STATS_OUT" | awk -v t="outbound>>>$TAG>>>traffic>>>downlink" '
+    $0 ~ t { f=1; next }
+    f && /"value"/ { gsub(/[^0-9]/, "", $0); print $0; exit }
+  ')
+  [ -z "$BYTES" ] && BYTES=0
+  MB=$(echo "$BYTES" | awk '{printf "%.2f МБ", $1 / 1048576}')
+
+  MARK=""
+  if [ "$TAG" = "$OVERRIDE" ]; then
+    MARK="  <-- ВЫБРАН ВРУЧНУЮ"
+  elif [ -z "$OVERRIDE" ] && [ "$TAG" = "$SELECTED" ]; then
+    MARK="  <-- АКТИВЕН"
+  fi
+
+  printf "%-15s : %-10s%s\n" "$TAG" "$MB" "$MARK"
+done
