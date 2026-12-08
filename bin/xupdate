@@ -6,10 +6,23 @@ TMP="/tmp/xupdate_$$"
 mkdir -p "$TMP"
 
 echo "Скачивание обновлений из Amplei4/xkeen-control..."
+PIDS=""
 for F in bin/xui bin/xsub bin/xserver init.d/S98xui; do
   NAME=$(basename "$F")
-  curl -fsSL "$REPO/$F" -o "$TMP/$NAME" || { echo "Ошибка загрузки $F"; rm -rf "$TMP"; exit 1; }
+  curl -fsSL --connect-timeout 5 -m 15 "$REPO/$F" -o "$TMP/$NAME" &
+  PIDS="$PIDS $!"
 done
+
+FAIL=0
+for PID in $PIDS; do
+  wait "$PID" || FAIL=1
+done
+
+if [ "$FAIL" -ne 0 ]; then
+  echo "Ошибка загрузки файлов с GitHub!"
+  rm -rf "$TMP"
+  exit 1
+fi
 
 /opt/bin/python3 -m py_compile "$TMP/xui" "$TMP/xsub" || { echo "Ошибка синтаксиса! Отменено."; rm -rf "$TMP"; exit 1; }
 
@@ -19,5 +32,8 @@ cp "$TMP/S98xui" /opt/etc/init.d/S98xui
 chmod +x /opt/etc/init.d/S98xui
 
 rm -rf "$TMP"
-echo "Файлы успешно обновлены! Перезапуск веб-панели..."
-/opt/etc/init.d/S98xui restart
+echo "Файлы успешно обновлены! Перезапуск веб-панели через 1 сек..."
+
+# Отвязываем рестарт от текущего процесса, закрывая файловые дескрипторы HTTP-сессии
+(sleep 1 && /opt/etc/init.d/S98xui restart) </dev/null >/dev/null 2>&1 &
+exit 0
