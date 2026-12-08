@@ -126,7 +126,7 @@ def test_speed(tag, port):
 
 if mode == "ping":
     print("=== Замер реального отклика через VPN (generate_204) ===")
-    fn, workers = test_ping, min(12, len(items))
+    fn, workers = test_ping, min(4, len(items))
 else:
     print("=== Замер скорости скачивания (3 МБ, Hetzner DE) ===")
     fn, workers = test_speed, min(3, len(items))
