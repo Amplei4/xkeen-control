@@ -21,7 +21,15 @@ case "$1" in
     ;;
   stop)
     PIDS=$(get_pids)
-    [ -n "$PIDS" ] && kill $PIDS 2>/dev/null
+    if [ -n "$PIDS" ]; then
+      kill $PIDS 2>/dev/null
+      for _ in 1 2 3 4 5; do
+        [ -z "$(get_pids)" ] && break
+        sleep 1
+      done
+      PIDS=$(get_pids)
+      [ -n "$PIDS" ] && kill -9 $PIDS 2>/dev/null
+    fi
     ;;
   restart)
     $0 stop
