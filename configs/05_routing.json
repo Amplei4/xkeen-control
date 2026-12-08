@@ -25,7 +25,7 @@
           "NODE-3",
           "NODE-4"
         ],
-        "fallbackTag": "Amn-FL",
+        "fallbackTag": "NODE-1",
         "strategy": {
           "type": "leastLoad",
           "settings": {
