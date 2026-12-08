@@ -8,10 +8,11 @@
     ],
     "pingConfig": {
       "destination": "https://cp.cloudflare.com/generate_204",
-      "connectivity": "https://cp.cloudflare.com/generate_204",
-      "interval": "5m",
-      "sampling": 10,
-      "timeout": "5s"
+      "connectivity": "",
+      "interval": "50s",
+      "sampling": 3,
+      "timeout": "5s",
+      "httpMethod": "HEAD"
     }
   },
   "routing": {
