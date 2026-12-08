@@ -92,16 +92,19 @@ def test_ping(tag, port):
     cmd = [
         "curl", "-k", "-s", "-I", "-L", "-o", "/dev/null",
         "-x", f"socks5h://127.0.0.1:{port}",
-        "--connect-timeout", "2", "-m", "3",
-        "-w", "%{http_code}|%{time_starttransfer}",
-        ping_url
+        "--connect-timeout", "2", "-m", "4",
+        "-w", "%{http_code}|%{time_starttransfer}\n",
+        ping_url, ping_url
     ]
     try:
-        p = subprocess.run(cmd, capture_output=True, text=True, timeout=3.5)
-        code, sec = p.stdout.strip().split("|", 1)
-        if code in ("204", "200", "301"):
-            return f"{float(sec) * 1000:.1f} мс"
-        return f"ошибка ({code})"
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=4.5)
+        lines = [l.strip() for l in p.stdout.strip().splitlines() if "|" in l]
+        if lines:
+            code, sec = lines[-1].split("|", 1)  # берём результат ВТОРОГО запроса
+            if code in ("204", "200", "301"):
+                return f"{float(sec) * 1000:.1f} мс"
+            return f"ошибка ({code})"
+        return "ошибка (000)"
     except Exception:
         return "ошибка (таймаут)"
 
