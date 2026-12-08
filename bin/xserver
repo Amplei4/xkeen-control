@@ -6,11 +6,6 @@ BALANCER="vpn-balancer"
 PING_URL="https://cp.cloudflare.com/generate_204"
 SPEED_URL="https://fsn1-speed.hetzner.com/100MB.bin"
 
-
-save_metric() {
-  /opt/bin/python3 -c "import json,os; f='/tmp/xserver_metrics.json'; d=json.load(open(f)) if os.path.exists(f) else {}; d.setdefault('$1',{})['$2']='$3'; json.dump(d,open(f,'w'))" 2>/dev/null
-}
-
 TAGS=$(awk '
   /"tag"[[:space:]]*:/ {
     line = $0
@@ -28,8 +23,8 @@ if [ "$1" = "help" ] || [ "$1" = "-h" ] || [ "$1" = "--help" ]; then
   echo "  (без параметров)  Мгновенный статус, режим и статистика трафика"
   echo "  <ИМЯ_СЕРВЕРА>     Ручное переключение на указанный сервер"
   echo "  auto              Возврат к автоматическому выбору (leastPing)"
-  echo "  ping              Замер реального отклика через VPN (generate_204)"
-  echo "  speed             Замер скорости скачивания (3 МБ, Hetzner DE)"
+  echo "  ping              Быстрый параллельный замер отклика (generate_204)"
+  echo "  speed             Быстрый замер скорости скачивания (3 МБ, Hetzner DE)"
   echo "  help              Показать эту справку"
   exit 0
 fi
@@ -43,6 +38,7 @@ if [ "$1" = "ping" ] || [ "$1" = "speed" ]; then
   TMP_CONF="/tmp/xray_test_$$.json"
   INBOUNDS=""
   RULES=""
+  PAIRS=""
   PORT=10911
   IDX=1
 
@@ -52,6 +48,7 @@ if [ "$1" = "ping" ] || [ "$1" = "speed" ]; then
       { \"tag\": \"t-in-$IDX\", \"listen\": \"127.0.0.1\", \"port\": $PORT, \"protocol\": \"socks\", \"settings\": { \"udp\": true } }"
     RULES="$RULES
         { \"type\": \"field\", \"inboundTag\": [\"t-in-$IDX\"], \"outboundTag\": \"$TAG\" }"
+    PAIRS="$PAIRS $TAG:$PORT"
     PORT=$((PORT + 1))
     IDX=$((IDX + 1))
   done
@@ -68,54 +65,94 @@ if [ "$1" = "ping" ] || [ "$1" = "speed" ]; then
 }
 JSON
 
-  xray run -c "$CONF" -c "$TMP_CONF" >/tmp/xray_test_$$.log 2>&1 &
+  XRAY_LOCATION_ASSET=/opt/etc/xray/dat xray run -c "$CONF" -c "$TMP_CONF" >/tmp/xray_test_$$.log 2>&1 &
   XPID=$!
-  sleep 2
 
-  if ! kill -0 "$XPID" 2>/dev/null; then
-    echo "Ошибка запуска временного Xray:"
-    cat /tmp/xray_test_$$.log
-    rm -f "$TMP_CONF" /tmp/xray_test_$$.log
-    exit 1
-  fi
+  /opt/bin/python3 - "$1" "$PING_URL" "$SPEED_URL" $PAIRS << 'PYEOF'
+import sys, os, json, time, socket, subprocess
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
-  if [ "$1" = "ping" ]; then
-    echo "=== Замер реального отклика через VPN (generate_204) ==="
-    PORT=10911
-    for TAG in $TAGS; do
-      OUT=$(curl -k -s -L -o /dev/null -x "socks5h://127.0.0.1:$PORT" --connect-timeout 3 -m 5 -w "%{http_code}|%{time_starttransfer}" "$PING_URL" 2>/dev/null)
-      CODE=$(echo "$OUT" | cut -d'|' -f1)
-      SEC=$(echo "$OUT" | cut -d'|' -f2)
+mode = sys.argv[1]
+ping_url = sys.argv[2]
+speed_url = sys.argv[3]
+items = [arg.split(":", 1) for arg in sys.argv[4:]]
 
-      if [ "$CODE" = "204" ] || [ "$CODE" = "200" ] || [ "$CODE" = "301" ]; then
-        RES=$(echo "$SEC" | awk '{printf "%.1f мс", $1 * 1000}')
-      else
-        RES="ошибка ($CODE)"
-      fi
-      printf "%-15s : %s\n" "$TAG" "$RES"
-      save_metric "$TAG" "$1" "$RES"
-      PORT=$((PORT + 1))
-    done
-  else
-    echo "=== Замер скорости скачивания (3 МБ, Hetzner DE) ==="
-    PORT=10911
-    for TAG in $TAGS; do
-      OUT=$(curl -k -s -L -o /dev/null --range 0-3145727 -x "socks5h://127.0.0.1:$PORT" --connect-timeout 5 -m 15 -w "%{http_code}|%{speed_download}" "$SPEED_URL" 2>&1)
-      CODE=$(echo "$OUT" | cut -d'|' -f1)
-      SPEED=$(echo "$OUT" | cut -d'|' -f2)
+# Ждём готовности первого SOCKS-порта (вместо слепого sleep 2)
+first_port = int(items[0][1])
+for _ in range(30):
+    try:
+        with socket.create_connection(("127.0.0.1", first_port), timeout=0.1):
+            break
+    except OSError:
+        time.sleep(0.1)
 
-      if [ "$CODE" = "206" ] || [ "$CODE" = "200" ]; then
-        RES=$(echo "$SPEED" | awk '{printf "%.1f Мбит/с", ($1 * 8) / 1000000}')
-      else
-        RES="ошибка (HTTP $CODE)"
-      fi
-      printf "%-15s : %s\n" "$TAG" "$RES"
-      save_metric "$TAG" "$1" "$RES"
-      PORT=$((PORT + 1))
-    done
-  fi
+def test_ping(tag, port):
+    cmd = [
+        "curl", "-k", "-s", "-I", "-L", "-o", "/dev/null",
+        "-x", f"socks5h://127.0.0.1:{port}",
+        "--connect-timeout", "2", "-m", "3",
+        "-w", "%{http_code}|%{time_starttransfer}",
+        ping_url
+    ]
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=3.5)
+        code, sec = p.stdout.strip().split("|", 1)
+        if code in ("204", "200", "301"):
+            return tag, f"{float(sec) * 1000:.1f} мс"
+        return tag, f"ошибка ({code})"
+    except Exception:
+        return tag, "ошибка (таймаут)"
+
+def test_speed(tag, port):
+    cmd = [
+        "curl", "-k", "-s", "-L", "-o", "/dev/null",
+        "--range", "0-3145727",
+        "-x", f"socks5h://127.0.0.1:{port}",
+        "--connect-timeout", "3", "-m", "6",
+        "-w", "%{http_code}|%{speed_download}",
+        speed_url
+    ]
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=6.5)
+        code, spd = p.stdout.strip().split("|", 1)
+        if code in ("206", "200"):
+            mbps = (float(spd) * 8) / 1_000_000
+            return tag, f"{mbps:.1f} Мбит/с"
+        return tag, f"ошибка (HTTP {code})"
+    except Exception:
+        return tag, "ошибка (таймаут)"
+
+if mode == "ping":
+    print("=== Замер реального отклика через VPN (generate_204) ===")
+    fn, workers = test_ping, min(12, len(items))
+else:
+    print("=== Замер скорости скачивания (3 МБ, Hetzner DE) ===")
+    fn, workers = test_speed, min(3, len(items))
+
+results = {}
+with ThreadPoolExecutor(max_workers=workers) as pool:
+    futures = {pool.submit(fn, tag, port): tag for tag, port in items}
+    for fut in as_completed(futures):
+        tag, res = fut.result()
+        results[tag] = res
+        print(f"{tag:<15} : {res}", flush=True)
+
+# Сохраняем все метрики в JSON за один раз
+metrics_file = "/tmp/xserver_metrics.json"
+try:
+    data = json.load(open(metrics_file)) if os.path.exists(metrics_file) else {}
+except Exception:
+    data = {}
+
+for tag, res in results.items():
+    data.setdefault(tag, {})[mode] = res
+
+with open(metrics_file, "w") as f:
+    json.dump(data, f, ensure_ascii=False)
+PYEOF
 
   kill "$XPID" 2>/dev/null
+  wait "$XPID" 2>/dev/null
   rm -f "$TMP_CONF" /tmp/xray_test_$$.log
   exit 0
 fi
