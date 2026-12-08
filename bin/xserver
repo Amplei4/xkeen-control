@@ -69,15 +69,13 @@ JSON
   XPID=$!
 
   /opt/bin/python3 - "$1" "$PING_URL" "$SPEED_URL" $PAIRS << 'PYEOF'
-import sys, os, json, time, socket, subprocess
-from concurrent.futures import ThreadPoolExecutor, as_completed
+import sys, os, json, time, socket, subprocess, threading
 
 mode = sys.argv[1]
 ping_url = sys.argv[2]
 speed_url = sys.argv[3]
 items = [arg.split(":", 1) for arg in sys.argv[4:]]
 
-# Ждём готовности первого SOCKS-порта (вместо слепого sleep 2)
 first_port = int(items[0][1])
 for _ in range(30):
     try:
@@ -98,10 +96,10 @@ def test_ping(tag, port):
         p = subprocess.run(cmd, capture_output=True, text=True, timeout=3.5)
         code, sec = p.stdout.strip().split("|", 1)
         if code in ("204", "200", "301"):
-            return tag, f"{float(sec) * 1000:.1f} мс"
-        return tag, f"ошибка ({code})"
+            return f"{float(sec) * 1000:.1f} мс"
+        return f"ошибка ({code})"
     except Exception:
-        return tag, "ошибка (таймаут)"
+        return "ошибка (таймаут)"
 
 def test_speed(tag, port):
     cmd = [
@@ -117,10 +115,10 @@ def test_speed(tag, port):
         code, spd = p.stdout.strip().split("|", 1)
         if code in ("206", "200"):
             mbps = (float(spd) * 8) / 1_000_000
-            return tag, f"{mbps:.1f} Мбит/с"
-        return tag, f"ошибка (HTTP {code})"
+            return f"{mbps:.1f} Мбит/с"
+        return f"ошибка (HTTP {code})"
     except Exception:
-        return tag, "ошибка (таймаут)"
+        return "ошибка (таймаут)"
 
 if mode == "ping":
     print("=== Замер реального отклика через VPN (generate_204) ===")
@@ -129,15 +127,23 @@ else:
     print("=== Замер скорости скачивания (3 МБ, Hetzner DE) ===")
     fn, workers = test_speed, min(3, len(items))
 
+sem = threading.Semaphore(workers)
+lock = threading.Lock()
 results = {}
-with ThreadPoolExecutor(max_workers=workers) as pool:
-    futures = {pool.submit(fn, tag, port): tag for tag, port in items}
-    for fut in as_completed(futures):
-        tag, res = fut.result()
-        results[tag] = res
-        print(f"{tag:<15} : {res}", flush=True)
 
-# Сохраняем все метрики в JSON за один раз
+def worker(tag, port):
+    with sem:
+        res = fn(tag, port)
+        with lock:
+            results[tag] = res
+            print(f"{tag:<15} : {res}", flush=True)
+
+threads = [threading.Thread(target=worker, args=(t, p)) for t, p in items]
+for th in threads:
+    th.start()
+for th in threads:
+    th.join()
+
 metrics_file = "/tmp/xserver_metrics.json"
 try:
     data = json.load(open(metrics_file)) if os.path.exists(metrics_file) else {}
