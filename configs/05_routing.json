@@ -30,7 +30,7 @@
           "settings": {
             "expected": 1,
             "maxRTT": "200ms",
-            "tolerance": "25ms",
+            "tolerance": 0.2,
             "baselines": [
               "115ms",
               "150ms"
