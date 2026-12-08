@@ -7,7 +7,7 @@ mkdir -p "$TMP"
 
 echo "Скачивание обновлений из Amplei4/xkeen-control..."
 PIDS=""
-for F in bin/xui bin/xsub bin/xserver init.d/S98xui; do
+for F in bin/xui bin/xsub bin/xserver bin/xupdate init.d/S98xui; do
   NAME=$(basename "$F")
   curl -fsSL --connect-timeout 5 -m 15 "$REPO/$F" -o "$TMP/$NAME" &
   PIDS="$PIDS $!"
@@ -26,14 +26,18 @@ fi
 
 /opt/bin/python3 -m py_compile "$TMP/xui" "$TMP/xsub" || { echo "Ошибка синтаксиса! Отменено."; rm -rf "$TMP"; exit 1; }
 
-cp "$TMP/xui" "$TMP/xsub" "$TMP/xserver" /opt/bin/
-chmod +x /opt/bin/xui /opt/bin/xsub /opt/bin/xserver
+cp "$TMP/xui" "$TMP/xsub" "$TMP/xserver" "$TMP/xupdate" /opt/bin/
+chmod +x /opt/bin/xui /opt/bin/xsub /opt/bin/xserver /opt/bin/xupdate
 cp "$TMP/S98xui" /opt/etc/init.d/S98xui
 chmod +x /opt/etc/init.d/S98xui
 
 rm -rf "$TMP"
-echo "Файлы успешно обновлены! Перезапуск веб-панели через 1 сек..."
+echo "Файлы успешно обновлены! Перезапуск веб-панели..."
 
-# Отвязываем рестарт от текущего процесса, закрывая файловые дескрипторы HTTP-сессии
-(sleep 1 && /opt/etc/init.d/S98xui restart) </dev/null >/dev/null 2>&1 &
+# Отвязываем процесс рестарта в отдельную сессию (setsid), чтобы выход из xupdate не убил его
+if command -v setsid >/dev/null 2>&1; then
+  setsid /bin/sh -c 'sleep 1; /opt/etc/init.d/S98xui restart' </dev/null >/dev/null 2>&1 &
+else
+  nohup /bin/sh -c 'sleep 1; /opt/etc/init.d/S98xui restart' </dev/null >/dev/null 2>&1 &
+fi
 exit 0
