@@ -166,12 +166,17 @@ def main():
         if o.get("tag") and o["tag"] not in active_prefixes:
             active_prefixes.append(o["tag"])
     json.dump({"outbounds": head + new_nodes + tail}, open(OUT_FILE, "w"), indent=2, ensure_ascii=False)
-    if active_prefixes and os.path.exists(ROUTING_FILE):
+    fallback_tag = head[0]["tag"] if (head and head[0].get("tag")) else "direct"
+    if os.path.exists(ROUTING_FILE):
         robj = json.load(open(ROUTING_FILE))
-        if "burstObservatory" in robj: robj["burstObservatory"]["subjectSelector"] = active_prefixes
-        if "routing" in robj and "balancers" in robj["routing"]: robj["routing"]["balancers"][0]["selector"] = active_prefixes
+        if active_prefixes and "burstObservatory" in robj:
+            robj["burstObservatory"]["subjectSelector"] = active_prefixes
+        if "routing" in robj and robj["routing"].get("balancers"):
+            if active_prefixes:
+                robj["routing"]["balancers"][0]["selector"] = active_prefixes
+            robj["routing"]["balancers"][0]["fallbackTag"] = fallback_tag
         json.dump(robj, open(ROUTING_FILE, "w"), indent=2, ensure_ascii=False)
-    print(f"Записано {len(new_nodes)} серверов + {len(head)} постоянных. Префиксы: {', '.join(active_prefixes)}")
+    print(f"Записано {len(new_nodes)} серверов + {len(head)} постоянных. Префиксы: {', '.join(active_prefixes)}. Fallback: {fallback_tag}")
     os.system("xkeen -restart")
 
 if __name__ == "__main__":
