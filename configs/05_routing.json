@@ -24,7 +24,7 @@
           "NODE-3",
           "NODE-4"
         ],
-        "fallbackTag": "static-reserve",
+        "fallbackTag": "Paper-NR",
         "strategy": {
           "type": "leastLoad",
           "settings": {
