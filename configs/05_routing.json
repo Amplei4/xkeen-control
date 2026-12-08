@@ -24,7 +24,7 @@
           "NODE-3",
           "NODE-4"
         ],
-        "fallbackTag": "Paper-NR",
+        "fallbackTag": "Amn-FL",
         "strategy": {
           "type": "leastLoad",
           "settings": {
