@@ -24,8 +24,13 @@
           "NODE-3",
           "NODE-4"
         ],
+        "fallbackTag": "static-reserve",
         "strategy": {
-          "type": "leastPing"
+          "type": "leastPing",
+          "settings": {
+            "tolerance": "20ms",
+            "maxRTT": "700ms"
+          }
         }
       }
     ],
