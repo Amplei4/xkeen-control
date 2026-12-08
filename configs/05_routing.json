@@ -26,7 +26,16 @@
         ],
         "fallbackTag": "static-reserve",
         "strategy": {
-          "type": "leastPing"
+          "type": "leastLoad",
+          "settings": {
+            "expected": 1,
+            "maxRTT": "200ms",
+            "tolerance": "25ms",
+            "baselines": [
+              "115ms",
+              "150ms"
+            ]
+          }
         }
       }
     ],
