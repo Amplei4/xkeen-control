@@ -1,5 +1,5 @@
 #!/opt/bin/python3
-import os, sys, time, json, socket, subprocess, threading
+import os, sys, time, json, socket, subprocess, threading, re
 
 os.environ["PATH"] = "/opt/sbin:/opt/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
@@ -89,6 +89,31 @@ def get_selectors():
     except Exception:
         return []
 
+
+def get_costs():
+    try:
+        with open(ROUTING_FILE) as f:
+            r = json.load(f)
+        return r.get("routing", {}).get("balancers", [{}])[0].get("strategy", {}).get("settings", {}).get("costs", [])
+    except Exception:
+        return []
+
+def get_tag_penalty(tag, costs):
+    total = 0
+    for c in costs:
+        m = c.get("match", "")
+        val = c.get("value", 0)
+        if not m:
+            continue
+        if c.get("regexp", False):
+            try:
+                if re.search(m, tag):
+                    total += val
+            except Exception:
+                pass
+        elif tag == m:
+            total += val
+    return total
 
 def get_metrics():
     try:
@@ -196,6 +221,7 @@ def render_page(tab="servers", msg="", cmd_out="", add_new=False, is_err=False):
     active = ""
     selectors = get_selectors()
     metrics = get_metrics()
+    costs = get_costs()
     rows = ""
     for line in raw.splitlines():
         if line.startswith("Активен :"):
@@ -208,6 +234,8 @@ def render_page(tab="servers", msg="", cmd_out="", add_new=False, is_err=False):
             in_pool = any(tag.startswith(sel) for sel in selectors)
             chk = "checked" if in_pool else ""
             st = '<b style="color:#22c55e;">Активен</b>' if is_act else ('<span style="color:#cbd5e1;">В пуле</span>' if in_pool else '<span style="color:#64748b;">Откл.</span>')
+            pen = get_tag_penalty(tag, costs)
+            if pen > 0: st += f' <span style="background:#7c2d12;color:#fdba74;padding:2px 6px;border-radius:6px;font-size:11px;font-weight:600;">+{pen} мс</span>'
             m = metrics.get(tag, {})
             rows += f'<tr{bg}><td><input type="checkbox" class="pchk" name="pool" value="{tag}" {chk} style="width:16px;height:16px;cursor:pointer;"></td><td><b>{tag}</b></td><td>{fmt_m(m.get("ping",""),"ping")}</td><td>{fmt_m(m.get("speed",""),"speed")}</td><td>{mb} МБ</td><td>{st}</td><td><a class="btn sm" href="/?act=select&tag={tag}">Выбрать</a></td></tr>'
 
