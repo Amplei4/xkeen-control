@@ -240,9 +240,6 @@ PYEOF
   exit 0
 fi
 
-  exit 0
-fi
-
 if [ "$1" = "auto" ]; then
   ERR=$(xray api bo --server="$API" -b "$BALANCER" -r 2>&1)
   if [ $? -eq 0 ]; then
