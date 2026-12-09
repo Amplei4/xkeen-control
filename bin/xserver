@@ -200,7 +200,7 @@ if mode == "speed":
                     is_slow = True
                 elif "Мбит/с" in res:
                     try:
-                        if float(res.split()[0]) < 5.0:
+                        if float(res.split()[0]) < 6.0:
                             is_slow = True
                     except Exception:
                         pass
