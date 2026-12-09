@@ -9,10 +9,10 @@
     "pingConfig": {
       "destination": "https://cp.cloudflare.com/generate_204",
       "connectivity": "",
-      "interval": "50s",
-      "sampling": 3,
+      "interval": "1m",
+      "sampling": 5,
       "timeout": "5s",
-      "httpMethod": "HEAD"
+      "httpMethod": "GET"
     }
   },
   "routing": {
@@ -25,16 +25,23 @@
           "NODE-3",
           "NODE-4"
         ],
-        "fallbackTag": "NODE-1",
+        "fallbackTag": "Paper-NR",
         "strategy": {
-          "type": "leastLoad",
+          "type": "leastPing",
           "settings": {
             "expected": 1,
             "maxRTT": "200ms",
-            "tolerance": 0.2,
+            "tolerance": 0.05,
             "baselines": [
-              "115ms",
-              "150ms"
+              "100ms",
+              "145ms"
+            ],
+            "costs": [
+              {
+                "regexp": true,
+                "match": "^RedShield",
+                "value": 70
+              }
             ]
           }
         }
