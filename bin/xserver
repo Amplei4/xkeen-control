@@ -206,9 +206,9 @@ if mode == "speed":
                         pass
                 if is_slow:
                     new_costs.append({
-                        "regexp": False,
-                        "match": tag,
-                        "value": 80
+                        "regexp": True,
+                        "match": f"^{tag}$",
+                        "value": 150
                     })
 
             balancers = robj.get("routing", {}).get("balancers", [])
