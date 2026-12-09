@@ -276,7 +276,7 @@ def render_page(tab="servers", msg="", cmd_out="", add_new=False, is_err=False):
     return f"""<!DOCTYPE html>
 <html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>XKeen Control</title>
-<link rel="icon" type="image/svg+xml" href='data:image/svg+xml,<svg xmlns="http://w3.org" viewBox="0 0 64 64"><rect width="64" height="64" rx="16" fill="#1e293b"/><path d="M32 8L12 16v15c0 13.5 8.5 26 20 30 11.5-4 20-16.5 20-30V16L32 8z" fill="#3b82f6"/><path d="M23 23l18 18M41 23L23 41" stroke="#fff" stroke-width="5" stroke-linecap="round"/></svg>'>
+<link rel="icon" type="image/png" href="/favicon.ico?v=2">
 <style>
   body{{font-family:system-ui,sans-serif;background:#0f172a;color:#f8fafc;margin:0;padding:16px}}
   .wrap{{max-width:900px;margin:0 auto}}
@@ -342,8 +342,8 @@ def handle_request(conn):
 
         path, _, qstr = full_path.partition("?")
         if path == "/favicon.ico":
-            ico = b'<svg xmlns="http://w3.org" viewBox="0 0 64 64"><rect width="64" height="64" rx="16" fill="#1e293b"/><path d="M32 8L12 16v15c0 13.5 8.5 26 20 30 11.5-4 20-16.5 20-30V16L32 8z" fill="#3b82f6"/><path d="M23 23l18 18M41 23L23 41" stroke="#fff" stroke-width="5" stroke-linecap="round"/></svg>'
-            conn.sendall(f"HTTP/1.1 200 OK\r\nContent-Type: image/svg+xml\r\nContent-Length: {len(ico)}\r\nCache-Control: max-age=86400\r\nConnection: close\r\n\r\n".encode() + ico)
+            ico = b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00 \x00\x00\x00 \x08\x06\x00\x00\x00szz\xf4\x00\x00\x00\x84IDATx\x9cc\x90\xd3\xb4\xfe?\x90\x98aP:\xc0\xba\xe9\x1bM0A\x07\xd0\xcab|\x0e\x19<\x0e\xa0\x97\xe5\xe8\x8e\x18<\x0e\x80\x01B\x1aq\xa9#\x04\x86\xaf\x03\xc8\xd57\xf8\x1c@l\x10\x13+Nv.\x18p\x07\xe0JT\xa4&\xcaQ\x07\x8c\x86\xc0\xd0\r\x81\x01\xcf\x86\x03\xe6\x00r\x8bTr\xf5\r\x1f\x07\xe0J\xb4\xe8\x80fQ@5\x07\x90\x9a\x88(\xc5\x83\xcf\x01\x03\xde,\x1f\x14\x0e\x18\xf0\xae\x99\xdc`\xe9\x9c\xd2\x13\x03\x00\xa2gGK\xc6\xd2\xe0\x02\x00\x00\x00\x00IEND\xaeB`\x82'
+            conn.sendall(f"HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: {len(ico)}\r\nCache-Control: max-age=86400\r\nConnection: close\r\n\r\n".encode() + ico)
             return
 
         qs = {}
