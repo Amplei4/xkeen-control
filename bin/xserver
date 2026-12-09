@@ -184,7 +184,61 @@ for tag, res in results.items():
 
 with open(metrics_file, "w") as f:
     json.dump(data, f, ensure_ascii=False)
+
+# Если выполнялся замер скорости — автоматически обновляем штрафы costs в 05_routing.json
+if mode == "speed":
+    routing_file = "/opt/etc/xray/configs/05_routing.json"
+    if os.path.exists(routing_file):
+        try:
+            with open(routing_file, "r", encoding="utf-8") as f:
+                robj = json.load(f)
+
+            new_costs = []
+            for tag, res in results.items():
+                is_slow = False
+                if "ошибка" in res:
+                    is_slow = True
+                elif "Мбит/с" in res:
+                    try:
+                        if float(res.split()[0]) < 5.0:
+                            is_slow = True
+                    except Exception:
+                        pass
+                if is_slow:
+                    new_costs.append({
+                        "regexp": False,
+                        "match": tag,
+                        "value": 80
+                    })
+
+            balancers = robj.get("routing", {}).get("balancers", [])
+            if balancers and balancers[0].get("strategy", {}).get("type") == "leastLoad":
+                settings = balancers[0]["strategy"].setdefault("settings", {})
+                old_costs = settings.get("costs", [])
+                if old_costs != new_costs:
+                    settings["costs"] = new_costs
+                    with open(routing_file, "w", encoding="utf-8") as f:
+                        json.dump(robj, f, indent=2, ensure_ascii=False)
+                    penalized = ", ".join(c["match"] for c in new_costs) or "нет"
+                    print(f"\n[Авто-балансировка] Штраф (+80) обновлен для: {penalized}", flush=True)
+                    sys.exit(10)  # Код 10 — сигнал для shell-скрипта перезапустить XKeen
+                else:
+                    print("\n[Авто-балансировка] Штрафы costs актуальны, рестарт не требуется.", flush=True)
+        except Exception as e:
+            print(f"\n[Авто-балансировка] Ошибка обновления costs: {e}", flush=True)
 PYEOF
+
+  PY_RC=$?
+  cleanup
+  trap - EXIT INT TERM
+
+  if [ "$PY_RC" -eq 10 ]; then
+    echo "Применение новых штрафов в Xray..."
+    xkeen -restart >/dev/null 2>&1
+    echo "XKeen перезапущен."
+  fi
+  exit 0
+fi
 
   exit 0
 fi
