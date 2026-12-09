@@ -94,7 +94,15 @@ def parse_vless(uri, prefix, allowed_set, found_codes, idx):
         if get("host"):
             stream["wsSettings"]["host"] = get("host")
     elif net == "xhttp":
-        stream["xhttpSettings"] = {"path": get("path", "/"), "mode": get("mode", "auto")}
+        xh = {"path": get("path", "/"), "mode": get("mode", "auto")}
+        if get("host"):
+            xh["host"] = get("host")
+        if get("extra"):
+            try:
+                xh["extra"] = json.loads(get("extra"))
+            except Exception:
+                pass
+        stream["xhttpSettings"] = xh
     return {"tag": tag, "protocol": "vless", "settings": {"vnext": [{"address": host, "port": port, "users": [user]}]}, "streamSettings": stream}
 
 def fetch_lines(sub_url):
