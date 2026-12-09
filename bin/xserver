@@ -309,10 +309,26 @@ else
 import json, os
 
 best = ""
+acc_log = "/opt/var/log/xray/access.log"
 m_file = "/tmp/xserver_metrics.json"
 r_file = "/opt/etc/xray/configs/05_routing.json"
 
-if os.path.exists(m_file):
+if os.path.exists(acc_log):
+    try:
+        with open(acc_log, "rb") as f:
+            f.seek(0, os.SEEK_END)
+            f.seek(max(0, f.tell() - 8192))
+            lines = f.read().decode("utf-8", "ignore").splitlines()
+        for line in reversed(lines):
+            if "->" in line and line.rstrip().endswith("]"):
+                tag = line.rstrip().rsplit("->", 1)[1][:-1].strip()
+                if tag and tag not in ("direct", "block", "api"):
+                    best = tag
+                    break
+    except Exception:
+        pass
+
+if not best and os.path.exists(m_file):
     try:
         d = json.load(open(m_file))
         valid = []
@@ -330,24 +346,6 @@ if os.path.exists(m_file):
     except Exception:
         pass
 
-if os.path.exists(m_file):
-    try:
-        d = json.load(open(m_file))
-        valid = []
-        for tag, vals in d.items():
-            p = vals.get("ping", "")
-            if "мс" in p:
-                try:
-                    ms = float(p.split()[0])
-                    if ms < 250:
-                        valid.append((ms, tag))
-                except Exception:
-                    pass
-        if valid:
-            best = sorted(valid)[0][1]
-    except Exception:
-        pass
-        
 if not best and os.path.exists(r_file):
     try:
         r = json.load(open(r_file))
@@ -356,7 +354,7 @@ if not best and os.path.exists(r_file):
             best = bs[0].get("fallbackTag", "")
     except Exception:
         pass
-        
+
 print(best)
 ' 2>/dev/null)
 fi
