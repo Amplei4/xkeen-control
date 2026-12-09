@@ -1,6 +1,7 @@
 #!/bin/sh
 
 CONF="/opt/etc/xray/configs/04_outbounds.json"
+ROUTING_CONF="/opt/etc/xray/configs/05_routing.json"
 API="127.0.0.1:10085"
 BALANCER="vpn-balancer"
 PING_URL="https://cp.cloudflare.com/generate_204"
@@ -22,9 +23,9 @@ if [ "$1" = "help" ] || [ "$1" = "-h" ] || [ "$1" = "--help" ]; then
   echo ""
   echo "  (без параметров)  Мгновенный статус, режим и статистика трафика"
   echo "  <ИМЯ_СЕРВЕРА>     Ручное переключение на указанный сервер"
-  echo "  auto              Возврат к автоматическому выбору (leastPing)"
+  echo "  auto              Возврат к автоматическому выбору (leastLoad)"
   echo "  ping              Быстрый параллельный замер отклика (generate_204)"
-  echo "  speed             Быстрый замер скорости скачивания (3 МБ, Hetzner DE)"
+  echo "  speed             Быстрый замер скорости скачивания (Hetzner DE)"
   echo "  help              Показать эту справку"
   exit 0
 fi
@@ -36,6 +37,15 @@ if [ "$1" = "ping" ] || [ "$1" = "speed" ]; then
   fi
 
   TMP_CONF="/tmp/xray_test_$$.json"
+  TMP_LOG="/tmp/xray_test_$$.log"
+  XPID=""
+
+  cleanup() {
+    [ -n "$XPID" ] && kill "$XPID" 2>/dev/null && wait "$XPID" 2>/dev/null
+    rm -f "$TMP_CONF" "$TMP_LOG"
+  }
+  trap cleanup EXIT INT TERM
+
   INBOUNDS=""
   RULES=""
   PAIRS=""
@@ -52,7 +62,7 @@ if [ "$1" = "ping" ] || [ "$1" = "speed" ]; then
     PORT=$((PORT + 1))
     IDX=$((IDX + 1))
   done
-
+  
   cat << JSON > "$TMP_CONF"
 {
   "log": { "loglevel": "warning" },
@@ -65,7 +75,7 @@ if [ "$1" = "ping" ] || [ "$1" = "speed" ]; then
 }
 JSON
 
-  XRAY_LOCATION_ASSET=/opt/etc/xray/dat xray run -c "$CONF" -c "$TMP_CONF" >/tmp/xray_test_$$.log 2>&1 &
+  XRAY_LOCATION_ASSET=/opt/etc/xray/dat xray run -c "$CONF" -c "$TMP_CONF" >"$TMP_LOG" 2>&1 &
   XPID=$!
 
   /opt/bin/python3 - "$1" "$PING_URL" "$SPEED_URL" $PAIRS << 'PYEOF'
@@ -76,19 +86,27 @@ ping_url = sys.argv[2]
 speed_url = sys.argv[3]
 items = [arg.split(":", 1) for arg in sys.argv[4:]]
 
+# Ждём готовности первого локального SOCKS5-порта без вызова getaddrinfo/idna
 first_port = int(items[0][1])
-for _ in range(30):
+ready = False
+for _ in range(40):
     s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     s.settimeout(0.1)
     try:
         s.connect(("127.0.0.1", first_port))
         s.close()
+        ready = True
         break
     except OSError:
         s.close()
         time.sleep(0.1)
 
+if not ready:
+    print("Ошибка: временный Xray не открыл тестовый порт.", flush=True)
+    sys.exit(1)
+
 def test_ping(tag, port):
+    # Два запроса подряд: первый прогревает TLS-сессию, второй замеряет чистый RTT
     cmd = [
         "curl", "-k", "-s", "-I", "-L", "-o", "/dev/null",
         "-x", f"socks5h://127.0.0.1:{port}",
@@ -100,7 +118,7 @@ def test_ping(tag, port):
         p = subprocess.run(cmd, capture_output=True, text=True, timeout=4.5)
         lines = [l.strip() for l in p.stdout.strip().splitlines() if "|" in l]
         if lines:
-            code, sec = lines[-1].split("|", 1)  # берём результат ВТОРОГО запроса
+            code, sec = lines[-1].split("|", 1)
             if code in ("204", "200", "301"):
                 return f"{float(sec) * 1000:.1f} мс"
             return f"ошибка ({code})"
@@ -109,21 +127,25 @@ def test_ping(tag, port):
         return "ошибка (таймаут)"
 
 def test_speed(tag, port):
+    # 2.5 МБ с жёстким лимитом 4 сек: выход по --max-time (код 28) тоже даёт точную среднюю скорость
     cmd = [
         "curl", "-k", "-s", "-L", "-o", "/dev/null",
-        "--range", "0-3145727",
+        "--range", "0-2621439",
         "-x", f"socks5h://127.0.0.1:{port}",
-        "--connect-timeout", "3", "-m", "6",
+        "--connect-timeout", "2", "-m", "4",
         "-w", "%{http_code}|%{speed_download}",
         speed_url
     ]
     try:
-        p = subprocess.run(cmd, capture_output=True, text=True, timeout=6.5)
-        code, spd = p.stdout.strip().split("|", 1)
-        if code in ("206", "200"):
-            mbps = (float(spd) * 8) / 1_000_000
-            return f"{mbps:.1f} Мбит/с"
-        return f"ошибка (HTTP {code})"
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=4.5)
+        if p.returncode in (0, 28) and "|" in p.stdout:
+            code, spd = p.stdout.strip().split("|", 1)
+            spd_val = float(spd or 0)
+            if code in ("206", "200") and spd_val > 0:
+                mbps = (spd_val * 8) / 1_000_000
+                return f"{mbps:.1f} Мбит/с"
+            return f"ошибка (HTTP {code})"
+        return "ошибка (таймаут)"
     except Exception:
         return "ошибка (таймаут)"
 
@@ -131,8 +153,8 @@ if mode == "ping":
     print("=== Замер реального отклика через VPN (generate_204) ===")
     fn, workers = test_ping, min(4, len(items))
 else:
-    print("=== Замер скорости скачивания (3 МБ, Hetzner DE) ===")
-    fn, workers = test_speed, min(3, len(items))
+    print("=== Замер скорости скачивания (Hetzner DE) ===")
+    fn, workers = test_speed, min(2, len(items))
 
 sem = threading.Semaphore(workers)
 lock = threading.Lock()
@@ -164,16 +186,13 @@ with open(metrics_file, "w") as f:
     json.dump(data, f, ensure_ascii=False)
 PYEOF
 
-  kill "$XPID" 2>/dev/null
-  wait "$XPID" 2>/dev/null
-  rm -f "$TMP_CONF" /tmp/xray_test_$$.log
   exit 0
 fi
 
 if [ "$1" = "auto" ]; then
   ERR=$(xray api bo --server="$API" -b "$BALANCER" -r 2>&1)
   if [ $? -eq 0 ]; then
-    echo "Режим переключен на АВТО (leastPing)."
+    echo "Режим переключен на АВТО (leastLoad)."
   else
     echo "Ошибка API: $ERR"
   fi
@@ -235,7 +254,6 @@ if [ -n "$OVERRIDE" ]; then
 elif [ -n "$SELECTED" ]; then
   ACTIVE_TAG="$SELECTED"
 else
-  # Для leastLoad в Xray API поле Selects пустое — берём лучший узел из последних замеров пинга или fallbackTag
   ACTIVE_TAG=$(/opt/bin/python3 -c '
 import json, os
 
@@ -261,6 +279,24 @@ if os.path.exists(m_file):
     except Exception:
         pass
 
+if os.path.exists(m_file):
+    try:
+        d = json.load(open(m_file))
+        valid = []
+        for tag, vals in d.items():
+            p = vals.get("ping", "")
+            if "мс" in p:
+                try:
+                    ms = float(p.split()[0])
+                    if ms < 250:
+                        valid.append((ms, tag))
+                except Exception:
+                    pass
+        if valid:
+            best = sorted(valid)[0][1]
+    except Exception:
+        pass
+        
 if not best and os.path.exists(r_file):
     try:
         r = json.load(open(r_file))
@@ -269,7 +305,7 @@ if not best and os.path.exists(r_file):
             best = bs[0].get("fallbackTag", "")
     except Exception:
         pass
-
+        
 print(best)
 ' 2>/dev/null)
 fi
@@ -297,4 +333,3 @@ for TAG in $TAGS; do
 
   printf "%-15s : %-10s%s\n" "$TAG" "$MB" "$MARK"
 done
-
