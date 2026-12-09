@@ -3,7 +3,7 @@
 CONF="/opt/etc/xray/configs/04_outbounds.json"
 API="127.0.0.1:10085"
 BALANCER="vpn-balancer"
-PING_URL="http://cp.cloudflare.com/generate_204"
+PING_URL="https://cp.cloudflare.com/generate_204"
 SPEED_URL="https://fsn1-speed.hetzner.com/100MB.bin"
 
 TAGS=$(awk '
