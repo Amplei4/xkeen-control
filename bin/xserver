@@ -226,14 +226,57 @@ SELECTED=$(echo "$BI_OUT" | awk '
   f && /^[[:space:]]*1/ { sub(/^[[:space:]]*1[[:space:]]*/, "", $0); gsub(/[[:space:]]+$/, "", $0); print $0; exit }
 ')
 
-echo "=== Статус Xray ($BALANCER) ==="
+ACTIVE_TAG=""
+MODE_TEXT="АВТО (leastLoad)"
+
 if [ -n "$OVERRIDE" ]; then
-  echo "Режим   : РУЧНОЙ (Override)"
-  echo "Активен : $OVERRIDE"
+  MODE_TEXT="РУЧНОЙ (Override)"
+  ACTIVE_TAG="$OVERRIDE"
+elif [ -n "$SELECTED" ]; then
+  ACTIVE_TAG="$SELECTED"
 else
-  echo "Режим   : АВТО (leastPing)"
-  echo "Активен : ${SELECTED:-определяется...}"
+  # Для leastLoad в Xray API поле Selects пустое — берём лучший узел из последних замеров пинга или fallbackTag
+  ACTIVE_TAG=$(/opt/bin/python3 -c '
+import json, os
+
+best = ""
+m_file = "/tmp/xserver_metrics.json"
+r_file = "/opt/etc/xray/configs/05_routing.json"
+
+if os.path.exists(m_file):
+    try:
+        d = json.load(open(m_file))
+        valid = []
+        for tag, vals in d.items():
+            p = vals.get("ping", "")
+            if "мс" in p:
+                try:
+                    ms = float(p.split()[0])
+                    if ms < 250:
+                        valid.append((ms, tag))
+                except Exception:
+                    pass
+        if valid:
+            best = sorted(valid)[0][1]
+    except Exception:
+        pass
+
+if not best and os.path.exists(r_file):
+    try:
+        r = json.load(open(r_file))
+        bs = r.get("routing", {}).get("balancers", [])
+        if bs:
+            best = bs[0].get("fallbackTag", "")
+    except Exception:
+        pass
+
+print(best)
+' 2>/dev/null)
 fi
+
+echo "=== Статус Xray ($BALANCER) ==="
+echo "Режим   : $MODE_TEXT"
+echo "Активен : ${ACTIVE_TAG:-балансируется...}"
 
 echo ""
 echo "=== Трафик по профилям ==="
@@ -248,9 +291,10 @@ for TAG in $TAGS; do
   MARK=""
   if [ "$TAG" = "$OVERRIDE" ]; then
     MARK="  <-- ВЫБРАН ВРУЧНУЮ"
-  elif [ -z "$OVERRIDE" ] && [ "$TAG" = "$SELECTED" ]; then
+  elif [ -z "$OVERRIDE" ] && [ "$TAG" = "$ACTIVE_TAG" ]; then
     MARK="  <-- АКТИВЕН"
   fi
 
   printf "%-15s : %-10s%s\n" "$TAG" "$MB" "$MARK"
 done
+
