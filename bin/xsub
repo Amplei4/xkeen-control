@@ -79,7 +79,7 @@ def parse_vless(uri, prefix, allowed_set, found_codes, idx):
     user = {"id": uuid, "encryption": get("encryption", "none")}
     if flow:
         user["flow"] = flow
-    stream = {"network": net, "security": sec, "sockopt": {"mark": 255}}
+    stream = {"network": net, "security": sec, "sockopt": {"mark": 255, "tcpKeepAliveInterval": 30, "tcpNoDelay": True}}
     if sec == "reality":
         stream["realitySettings"] = {"fingerprint": get("fp", "chrome"), "serverName": get("sni", ""), "publicKey": get("pbk", ""), "shortId": get("sid", ""), "spiderX": get("spx", "")}
     elif sec == "tls":
