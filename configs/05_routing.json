@@ -1,10 +1,12 @@
 {
   "burstObservatory": {
     "subjectSelector": [
-      "NODE-1",
-      "NODE-2",
-      "NODE-3",
-      "NODE-4"
+      "NODE1",
+      "NODE2",
+      "NODE3",
+      "NODE4",
+      "NODE5",
+      "NODE6"
     ],
     "pingConfig": {
       "destination": "https://cp.cloudflare.com/generate_204",
@@ -20,14 +22,16 @@
       {
         "tag": "vpn-balancer",
         "selector": [
-          "NODE-1",
-          "NODE-2",
-          "NODE-3",
-          "NODE-4"
+          "NODE1",
+          "NODE2",
+          "NODE3",
+          "NODE4",
+          "NODE5",
+          "NODE6"
         ],
-        "fallbackTag": "Paper-NR",
+        "fallbackTag": "NODE2",
         "strategy": {
-          "type": "leastPing",
+          "type": "leastLoad",
           "settings": {
             "expected": 1,
             "maxRTT": "200ms",
@@ -39,8 +43,13 @@
             "costs": [
               {
                 "regexp": true,
-                "match": "^RedShield",
-                "value": 70
+                "match": "^NODE1$",
+                "value": 150
+              },
+              {
+                "regexp": true,
+                "match": "^NODE6$",
+                "value": 150
               }
             ]
           }
@@ -48,6 +57,49 @@
       }
     ],
     "rules": [
+      {
+        "type": "field",
+        "outboundTag": "block",
+        "inboundTag": [
+          "redirect",
+          "tproxy"
+        ],
+        "network": "udp",
+        "ip": [
+          "321.321.321.321"
+        ]
+      },
+      {
+        "inboundTag": [
+          "redirect",
+          "tproxy"
+        ],
+        "outboundTag": "block",
+        "network": "udp",
+        "port": "443",
+        "ip": [
+          "ext:geoip_zkeenip.dat:!ru"
+        ]
+      },
+      {
+        "inboundTag": [
+          "redirect",
+          "tproxy"
+        ],
+        "outboundTag": "block",
+        "domain": [
+          "ext:geosite_v2fly.dat:category-ads-all"
+        ]
+      },
+      {
+        "inboundTag": [
+          "redirect",
+          "tproxy"
+        ],
+        "outboundTag": "block",
+        "network": "udp",
+        "port": "135,137,138,139"
+      },
       {
         "inboundTag": [
           "api-in"
@@ -67,7 +119,7 @@
         ],
         "balancerTag": "vpn-balancer",
         "domain": [
-          "domain:example.com"
+          "domain:numbeo.com"
         ]
       },
       {
@@ -77,48 +129,7 @@
         ],
         "balancerTag": "vpn-balancer",
         "ip": [
-          "192.168.20.0/22"
-        ]
-      },
-      {
-        "inboundTag": [
-          "redirect",
-          "tproxy"
-        ],
-        "outboundTag": "block",
-        "network": "udp",
-        "port": "135,137,138,139"
-      },
-      {
-        "inboundTag": [
-          "redirect",
-          "tproxy"
-        ],
-        "outboundTag": "block",
-        "domain": [
-          "domain:example.us",
-        ]
-      },
-      {
-        "inboundTag": [
-          "redirect",
-          "tproxy"
-        ],
-        "outboundTag": "block",
-        "network": "udp",
-        "port": "443",
-        "ip": [
-          "domain:example.br"
-        ]
-      },
-      {
-        "inboundTag": [
-          "redirect",
-          "tproxy"
-        ],
-        "outboundTag": "direct",
-        "ip": [
-          "109.207.0.0/20"
+          "123.123.0.0/16",
         ]
       },
       {
@@ -129,6 +140,16 @@
         "outboundTag": "direct",
         "domain": [
           "domain:gstatic.com"
+        ]
+      },
+      {
+        "inboundTag": [
+          "redirect",
+          "tproxy"
+        ],
+        "outboundTag": "direct",
+        "ip": [
+          "ext:geoip_zkeenip.dat:ru"
         ]
       },
       {
