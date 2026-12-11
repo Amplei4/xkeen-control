@@ -82,10 +82,18 @@ def get_mem():
         return "—"
 
 
+def _find_main_balancer(robj):
+    bals = robj.get("routing", {}).get("balancers", [])
+    for b in bals:
+        if b.get("tag") == "vpn-balancer":
+            return b
+    return bals[0] if bals else {}
+
+
 def get_selectors():
     try:
         with open(ROUTING_FILE) as f:
-            return json.load(f).get("routing", {}).get("balancers", [{}])[0].get("selector", [])
+            return _find_main_balancer(json.load(f)).get("selector", [])
     except Exception:
         return []
 
@@ -94,7 +102,7 @@ def get_costs():
     try:
         with open(ROUTING_FILE) as f:
             r = json.load(f)
-        return r.get("routing", {}).get("balancers", [{}])[0].get("strategy", {}).get("settings", {}).get("costs", [])
+        return _find_main_balancer(r).get("strategy", {}).get("settings", {}).get("costs", [])
     except Exception:
         return []
 
@@ -403,11 +411,18 @@ def handle_request(conn):
                     msg, is_err = "Ошибка: выберите хотя бы один сервер!", True
                 else:
                     robj = json.load(open(ROUTING_FILE))
-                    if "burstObservatory" in robj:
-                        robj["burstObservatory"]["subjectSelector"] = pool_list
-                    if "routing" in robj and "balancers" in robj["routing"]:
-                        robj["routing"]["balancers"][0]["selector"] = pool_list
-                        robj["routing"]["balancers"][0]["fallbackTag"] = pool_list[0]
+                    if "routing" in robj and robj["routing"].get("balancers"):
+                        main_b = _find_main_balancer(robj)
+                        main_b["selector"] = pool_list
+                        main_b["fallbackTag"] = pool_list[0]
+                        if "burstObservatory" in robj:
+                            all_subj = list(pool_list)
+                            for b in robj["routing"]["balancers"]:
+                                if b is not main_b:
+                                    for s in b.get("selector", []):
+                                        if s not in all_subj:
+                                            all_subj.append(s)
+                            robj["burstObservatory"]["subjectSelector"] = all_subj
                     json.dump(robj, open(ROUTING_FILE, "w"), indent=2, ensure_ascii=False)
                     sh("xkeen -restart")
                     msg = f"Пул обновлен ({len(pool_list)} серв., fallback: {pool_list[0]}) и Xray перезапущен!"
