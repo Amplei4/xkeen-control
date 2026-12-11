@@ -9,7 +9,7 @@
       "NODE6"
     ],
     "pingConfig": {
-      "destination": "https://cp.cloudflare.com/generate_204",
+      "destination": "http://connectivitycheck.gstatic.com/generate_204",
       "connectivity": "",
       "interval": "1m",
       "sampling": 5,
