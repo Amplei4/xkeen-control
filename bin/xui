@@ -299,7 +299,7 @@ def render_page(tab="servers", msg="", cmd_out="", add_new=False, is_err=False):
                 st2 = '<b style="color:#22c55e;">Активен</b>' if is_act2 else ('<span style="color:#cbd5e1;">В пуле</span>' if in_pool2 else '<span style="color:#64748b;">Откл.</span>')
                 if is_fb2:
                     st2 += ' <span style="background:#581c87;color:#e9d5ff;padding:2px 6px;border-radius:6px;font-size:11px;font-weight:600;">Fallback (авто)</span>'
-                rows2 += f'<tr{bg2}><td><input type="checkbox" class="pchk2" name="pool2" value="{tag}" {chk2} style="width:16px;height:16px;cursor:pointer;"></td><td><b>{tag}</b></td><td>{fmt_m(m.get("ping",""),"ping")}</td><td>{fmt_m(m.get("speed",""),"speed")}</td><td>{st2}</td></tr>'
+                rows2 += f'<tr{bg2}><td><input type="checkbox" class="pchk2" name="pool2" value="{tag}" {chk2} style="width:16px;height:16px;cursor:pointer;"></td><td><b>{tag}</b></td><td>{fmt_m(m.get("ping",""),"ping")}</td><td>{fmt_m(m.get("speed",""),"speed")}</td><td>{mb} МБ</td><td>{st2}</td></tr>'
 
     x_st, x_btns = get_xray_ui()
     mem = get_mem()
@@ -327,7 +327,7 @@ def render_page(tab="servers", msg="", cmd_out="", add_new=False, is_err=False):
             <a class="btn" href="/?act=speed2" onclick="this.textContent='Замер скорости...'">Speed ({b2_tag})</a>
             <a class="btn" style="background:#7c3aed;" href="/?act=check_ai" onclick="this.textContent='Тест AI...'">Тест AI</a>
           </div>
-          <div style="overflow-x:auto;"><table><thead><tr><th style="width:32px;"><input type="checkbox" style="width:16px;height:16px;cursor:pointer;" onclick="document.querySelectorAll('.pchk2').forEach(c=>c.checked=this.checked)"></th><th>Сервер</th><th>Пинг</th><th>Скорость</th><th>Статус</th></tr></thead><tbody>{rows2}</tbody></table></div>
+          <div style="overflow-x:auto;"><table><thead><tr><th style="width:32px;"><input type="checkbox" style="width:16px;height:16px;cursor:pointer;" onclick="document.querySelectorAll('.pchk2').forEach(c=>c.checked=this.checked)"></th><th>Сервер</th><th>Пинг</th><th>Скорость</th><th>Трафик</th><th>Статус</th></tr></thead><tbody>{rows2}</tbody></table></div>
           </form>
         </details>"""
         b1_act = get_balancer_active_tag(b1_tag) or active
