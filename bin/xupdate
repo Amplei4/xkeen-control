@@ -7,7 +7,7 @@ mkdir -p "$TMP"
 
 echo "Скачивание обновлений из Amplei4/xkeen-control..."
 PIDS=""
-for F in bin/xui bin/xsub bin/xserver bin/xupdate init.d/S98xui; do
+for F in bin/xui bin/xsub bin/xserver bin/xupdate init.d/S98xui netfilter.d/100-mss.sh; do
   NAME=$(basename "$F")
   curl -fsSL --connect-timeout 5 -m 15 "$REPO/$F" -o "$TMP/$NAME" &
   PIDS="$PIDS $!"
@@ -30,6 +30,11 @@ cp "$TMP/xui" "$TMP/xsub" "$TMP/xserver" "$TMP/xupdate" /opt/bin/
 chmod +x /opt/bin/xui /opt/bin/xsub /opt/bin/xserver /opt/bin/xupdate
 cp "$TMP/S98xui" /opt/etc/init.d/S98xui
 chmod +x /opt/etc/init.d/S98xui
+
+mkdir -p /opt/etc/ndm/netfilter.d
+cp "$TMP/100-mss.sh" /opt/etc/ndm/netfilter.d/100-mss.sh
+chmod 755 /opt/etc/ndm/netfilter.d/100-mss.sh
+table=mangle /opt/etc/ndm/netfilter.d/100-mss.sh || true
 
 rm -rf "$TMP"
 echo "Файлы успешно обновлены! Перезапуск веб-панели..."
