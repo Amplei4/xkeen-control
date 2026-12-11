@@ -39,10 +39,13 @@ table=mangle /opt/etc/ndm/netfilter.d/100-mss.sh || true
 rm -rf "$TMP"
 echo "Файлы успешно обновлены! Перезапуск веб-панели..."
 
-# Отвязываем процесс рестарта в отдельную сессию (setsid), чтобы выход из xupdate не убил его
-if command -v setsid >/dev/null 2>&1; then
-  setsid /bin/sh -c 'sleep 1; /opt/etc/init.d/S98xui restart' </dev/null >/dev/null 2>&1 &
-else
-  nohup /bin/sh -c 'sleep 1; /opt/etc/init.d/S98xui restart' </dev/null >/dev/null 2>&1 &
-fi
+# Полностью отвязываем перезапуск от пайпов веб-панели
+(
+  exec </dev/null >/dev/null 2>&1
+  if command -v setsid >/dev/null 2>&1; then
+    setsid /bin/sh -c 'sleep 1; /opt/etc/init.d/S98xui restart' </dev/null >/dev/null 2>&1 &
+  else
+    nohup /bin/sh -c 'sleep 1; /opt/etc/init.d/S98xui restart' </dev/null >/dev/null 2>&1 &
+  fi
+) &
 exit 0

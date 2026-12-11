@@ -1,13 +1,17 @@
 #!/bin/sh
 
 get_pids() {
-  ps | grep "/opt/bin/xui" | grep -v grep | awk '{print $1}'
+  ps | grep "[/]opt/bin/xui" | awk '{print $1}'
 }
 
 case "$1" in
   start)
     if [ -z "$(get_pids)" ]; then
-      /opt/bin/xui >/tmp/xui.log 2>&1 &
+      if command -v setsid >/dev/null 2>&1; then
+        setsid /opt/bin/xui </dev/null >/tmp/xui.log 2>&1 &
+      else
+        nohup /opt/bin/xui </dev/null >/tmp/xui.log 2>&1 &
+      fi
       sleep 1
       if [ -n "$(get_pids)" ]; then
         echo "XKeen Control Panel запущена на порту 8765"
