@@ -82,29 +82,67 @@ def get_mem():
         return "—"
 
 
+def get_balancers_list():
+    try:
+        with open(ROUTING_FILE, encoding="utf-8") as f:
+            return json.load(f).get("routing", {}).get("balancers", [])
+    except Exception:
+        return []
+
 def _find_main_balancer(robj):
     bals = robj.get("routing", {}).get("balancers", [])
-    for b in bals:
-        if b.get("tag") == "vpn-balancer":
-            return b
     return bals[0] if bals else {}
 
+def _find_second_balancer(robj):
+    bals = robj.get("routing", {}).get("balancers", [])
+    return bals[1] if len(bals) > 1 else None
 
 def get_selectors():
-    try:
-        with open(ROUTING_FILE) as f:
-            return _find_main_balancer(json.load(f)).get("selector", [])
-    except Exception:
-        return []
+    bals = get_balancers_list()
+    return bals[0].get("selector", []) if bals else []
 
+def get_balancer_active_tag(b_tag):
+    if not b_tag:
+        return ""
+    out = sh(f"xray api bi --server=127.0.0.1:10085 {b_tag} 2>/dev/null")
+    in_sel = False
+    for line in out.splitlines():
+        s = line.strip()
+        if s.startswith("- Selects:"):
+            in_sel = True
+            continue
+        if in_sel and s:
+            parts = s.split()
+            if len(parts) >= 2 and parts[0].isdigit():
+                return parts[1]
+            break
+    return ""
+
+
+def get_second_balancer_info():
+    bals = get_balancers_list()
+    if len(bals) > 1:
+        b2 = bals[1]
+        tag2 = b2.get("tag", "balancer-2")
+        return tag2, b2.get("selector", []), b2.get("fallbackTag", ""), get_balancer_active_tag(tag2)
+    return None, [], "", ""
+
+def pick_auto_fallback(pool_list, metrics):
+    best_tag, best_ping = pool_list[0], 999999.0
+    for t in pool_list:
+        p_str = metrics.get(t, {}).get("ping", "")
+        if p_str and "ошибка" not in p_str:
+            try:
+                val = float(p_str.split()[0])
+                if val < best_ping:
+                    best_ping, best_tag = val, t
+            except Exception:
+                pass
+    return best_tag
 
 def get_costs():
-    try:
-        with open(ROUTING_FILE) as f:
-            r = json.load(f)
-        return _find_main_balancer(r).get("strategy", {}).get("settings", {}).get("costs", [])
-    except Exception:
-        return []
+    bals = get_balancers_list()
+    return bals[0].get("strategy", {}).get("settings", {}).get("costs", []) if bals else []
 
 def get_tag_penalty(tag, costs):
     total = 0
@@ -227,10 +265,14 @@ def render_page(tab="servers", msg="", cmd_out="", add_new=False, is_err=False):
     raw = sh("/opt/bin/xserver")
     mode = "РУЧНОЙ" if "РУЧНОЙ" in raw else "АВТО"
     active = ""
+    bals = get_balancers_list()
+    b1_tag = bals[0].get("tag", "balancer-1") if bals else "balancer-1"
+    b1_fb = bals[0].get("fallbackTag", "") if bals else ""
+    b2_tag, selectors2, b2_fb, b2_act = get_second_balancer_info()
     selectors = get_selectors()
     metrics = get_metrics()
     costs = get_costs()
-    rows = ""
+    rows, rows2 = "", ""
     for line in raw.splitlines():
         if line.startswith("Активен :"):
             active = line.split(":", 1)[1].strip()
@@ -242,10 +284,22 @@ def render_page(tab="servers", msg="", cmd_out="", add_new=False, is_err=False):
             in_pool = any(tag.startswith(sel) for sel in selectors)
             chk = "checked" if in_pool else ""
             st = '<b style="color:#22c55e;">Активен</b>' if is_act else ('<span style="color:#cbd5e1;">В пуле</span>' if in_pool else '<span style="color:#64748b;">Откл.</span>')
+            if tag == b1_fb:
+                st += ' <span style="background:#1e3a8a;color:#93c5fd;padding:2px 6px;border-radius:6px;font-size:11px;font-weight:600;">Fallback</span>'
             pen = get_tag_penalty(tag, costs)
             if pen > 0: st += f' <span style="background:#7c2d12;color:#fdba74;padding:2px 6px;border-radius:6px;font-size:11px;font-weight:600;">+{pen} мс</span>'
             m = metrics.get(tag, {})
             rows += f'<tr{bg}><td><input type="checkbox" class="pchk" name="pool" value="{tag}" {chk} style="width:16px;height:16px;cursor:pointer;"></td><td><b>{tag}</b></td><td>{fmt_m(m.get("ping",""),"ping")}</td><td>{fmt_m(m.get("speed",""),"speed")}</td><td>{mb} МБ</td><td>{st}</td><td><a class="btn sm" href="/?act=select&tag={tag}">Выбрать</a></td></tr>'
+            if b2_tag:
+                in_pool2 = any(tag.startswith(sel) for sel in selectors2)
+                chk2 = "checked" if in_pool2 else ""
+                is_act2 = (tag == b2_act)
+                is_fb2 = (tag == b2_fb)
+                bg2 = ' style="background:rgba(34,197,94,0.16);"' if is_act2 else (' style="background:rgba(168,85,247,0.12);"' if is_fb2 else "")
+                st2 = '<b style="color:#22c55e;">Активен</b>' if is_act2 else ('<span style="color:#cbd5e1;">В пуле</span>' if in_pool2 else '<span style="color:#64748b;">Откл.</span>')
+                if is_fb2:
+                    st2 += ' <span style="background:#581c87;color:#e9d5ff;padding:2px 6px;border-radius:6px;font-size:11px;font-weight:600;">Fallback (авто)</span>'
+                rows2 += f'<tr{bg2}><td><input type="checkbox" class="pchk2" name="pool2" value="{tag}" {chk2} style="width:16px;height:16px;cursor:pointer;"></td><td><b>{tag}</b></td><td>{fmt_m(m.get("ping",""),"ping")}</td><td>{fmt_m(m.get("speed",""),"speed")}</td><td>{st2}</td></tr>'
 
     x_st, x_btns = get_xray_ui()
     mem = get_mem()
@@ -256,19 +310,48 @@ def render_page(tab="servers", msg="", cmd_out="", add_new=False, is_err=False):
 
     body = ""
     if tab == "servers":
+        sec2_html = ""
+        if b2_tag:
+            act2_badge = f'<span style="background:#14532d;color:#86efac;padding:3px 9px;border-radius:12px;font-size:12px;font-weight:600;">Активен: {b2_act or "—"}</span>'
+            fb_badge = f'<span style="background:#581c87;color:#e9d5ff;padding:3px 9px;border-radius:12px;font-size:12px;font-weight:600;">Fallback (авто): {b2_fb or "—"}</span>'
+            sec2_html = f"""
+        <details style="margin-top:14px;background:#0f172a;border:1px solid #334155;border-radius:10px;padding:12px 14px;">
+          <summary style="cursor:pointer;list-style:none;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;user-select:none;">
+            <span style="font-size:15px;font-weight:700;color:#e2e8f0;">▸ Пул: <code style="color:#c084fc;">{b2_tag}</code></span>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">{act2_badge}{fb_badge}</div>
+          </summary>
+          <form method="POST" action="/?tab=servers&act=save_pool2" style="margin-top:12px;">
+          <div class="toolbar">
+            <button class="btn" style="background:#0284c7;" type="submit">Сохранить пул</button>
+            <a class="btn" href="/?act=ping2" onclick="this.textContent='Замер пинга...'">Ping ({b2_tag})</a>
+            <a class="btn" href="/?act=speed2" onclick="this.textContent='Замер скорости...'">Speed ({b2_tag})</a>
+            <a class="btn" style="background:#7c3aed;" href="/?act=check_ai" onclick="this.textContent='Тест AI...'">Тест AI</a>
+          </div>
+          <div style="overflow-x:auto;"><table><thead><tr><th style="width:32px;"><input type="checkbox" style="width:16px;height:16px;cursor:pointer;" onclick="document.querySelectorAll('.pchk2').forEach(c=>c.checked=this.checked)"></th><th>Сервер</th><th>Пинг</th><th>Скорость</th><th>Статус</th></tr></thead><tbody>{rows2}</tbody></table></div>
+          </form>
+        </details>"""
+        b1_act = get_balancer_active_tag(b1_tag) or active
+        act1_badge = f'<span style="background:#14532d;color:#86efac;padding:3px 9px;border-radius:12px;font-size:12px;font-weight:600;">Активен: {b1_act or "—"}</span>'
+        fb1_badge = f'<span style="background:#1e3a8a;color:#93c5fd;padding:3px 9px;border-radius:12px;font-size:12px;font-weight:600;">Fallback: {b1_fb or "—"}</span>'
         body = f"""
-        <form method="POST" action="/?tab=servers&act=save_pool">
-        <div class="toolbar">
-          <a class="btn green" href="/?act=auto">Автовыбор</a>
-          <button class="btn" style="background:#0284c7;" type="submit">Сохранить пул</button>
-          <a class="btn" href="/?act=ping" onclick="this.textContent='Замер пинга...'">Ping</a>
-          <a class="btn" href="/?act=speed" onclick="this.textContent='Замер скорости...'">Speed</a>
-          <a class="btn" style="background:#7c3aed;" href="/?act=check_sites" onclick="this.textContent='Тест...'">Тест IG / YT</a>
-          <a class="btn gray" href="/">Обновить</a>
-        </div>
         {out_box}
-        <div style="overflow-x:auto;"><table><thead><tr><th style="width:32px;"><input type="checkbox" style="width:16px;height:16px;cursor:pointer;" onclick="document.querySelectorAll('.pchk').forEach(c=>c.checked=this.checked)"></th><th>Сервер</th><th>Пинг</th><th>Скорость</th><th>Трафик</th><th>Статус</th><th>Действие</th></tr></thead><tbody>{rows}</tbody></table></div>
-        </form>"""
+        <details style="background:#0f172a;border:1px solid #334155;border-radius:10px;padding:12px 14px;">
+          <summary style="cursor:pointer;list-style:none;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;user-select:none;">
+            <span style="font-size:15px;font-weight:700;color:#e2e8f0;">▸ Пул: <code style="color:#60a5fa;">{b1_tag}</code></span>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">{act1_badge}{fb1_badge}</div>
+          </summary>
+          <form method="POST" action="/?tab=servers&act=save_pool" style="margin-top:12px;">
+          <div class="toolbar">
+            <a class="btn green" href="/?act=auto">Автовыбор</a>
+            <button class="btn" style="background:#0284c7;" type="submit">Сохранить пул</button>
+            <a class="btn" href="/?act=ping" onclick="this.textContent='Замер пинга...'">Ping</a>
+            <a class="btn" href="/?act=speed" onclick="this.textContent='Замер скорости...'">Speed</a>
+            <a class="btn" style="background:#7c3aed;" href="/?act=check_sites" onclick="this.textContent='Тест...'">Тест IG / YT</a>
+            <a class="btn gray" href="/">Обновить</a>
+          </div>
+          <div style="overflow-x:auto;"><table><thead><tr><th style="width:32px;"><input type="checkbox" style="width:16px;height:16px;cursor:pointer;" onclick="document.querySelectorAll('.pchk').forEach(c=>c.checked=this.checked)"></th><th>Сервер</th><th>Пинг</th><th>Скорость</th><th>Трафик</th><th>Статус</th><th>Действие</th></tr></thead><tbody>{rows}</tbody></table></div>
+          </form>
+        </details>{sec2_html}"""
     elif tab == "subs":
         body = render_subs_tab(out_box, add_new)
     elif tab == "static":
@@ -384,6 +467,24 @@ def handle_request(conn):
             cmd_out = sh("/opt/bin/xserver ping")
         elif act == "speed":
             cmd_out = sh("/opt/bin/xserver speed")
+        elif act == "ping2":
+            _, s2, _, _ = get_second_balancer_info()
+            flt = " ".join(s2)
+            cmd_out = sh(f'TAGS_FILTER="{flt}" SKIP_COSTS=1 /opt/bin/xserver ping') if flt else "Второй пул пуст"
+        elif act == "speed2":
+            _, s2, _, _ = get_second_balancer_info()
+            flt = " ".join(s2)
+            cmd_out = sh(f'TAGS_FILTER="{flt}" SKIP_COSTS=1 /opt/bin/xserver speed') if flt else "Второй пул пуст"
+        elif act == "check_ai":
+            ai_res = {}
+            def chk_ai(name, url):
+                ai_res[name] = sh(f'/opt/bin/curl -I -s -L -m 6 -x socks5h://127.0.0.1:10808 -w "HTTP %{{http_code}} (%{{time_total}}s)" -o /dev/null {url}').strip()
+            t1 = threading.Thread(target=chk_ai, args=("ChatGPT", "https://chatgpt.com"))
+            t2 = threading.Thread(target=chk_ai, args=("Gemini", "https://google.com"))
+            t3 = threading.Thread(target=chk_ai, args=("Claude", "https://claude.ai"))
+            t1.start(); t2.start(); t3.start(); t1.join(); t2.join(); t3.join()
+            b2_name, _, _, _ = get_second_balancer_info()
+            cmd_out = f"Проверка AI ({b2_name or 'balancer-2'}):\nChatGPT : {ai_res.get('ChatGPT', '—')}\nGemini  : {ai_res.get('Gemini', '—')}\nClaude  : {ai_res.get('Claude', '—')}"
         elif act == "check_sites":
             site_res = {}
             def chk(name, url):
@@ -393,7 +494,7 @@ def handle_request(conn):
             t1.start(); t2.start(); t1.join(); t2.join()
             cmd_out = f"Проверка (127.0.0.1:10808):\nInstagram : {site_res.get('Instagram', '—')}\nYouTube   : {site_res.get('YouTube', '—')}"
         elif body:
-            form, pool_list, s_indices, c_map = {}, [], [], {}
+            form, pool_list, pool2_list, s_indices, c_map = {}, [], [], [], {}
             for p in body.decode("utf-8", "ignore").split("&"):
                 if "=" in p:
                     k, v = p.split("=", 1)
@@ -401,6 +502,8 @@ def handle_request(conn):
                     form[k] = val
                     if k == "pool":
                         pool_list.append(val)
+                    elif k == "pool2":
+                        pool2_list.append(val)
                     elif k == "s_idx":
                         s_indices.append(val)
                     elif k.startswith("c_"):
@@ -425,7 +528,30 @@ def handle_request(conn):
                             robj["burstObservatory"]["subjectSelector"] = all_subj
                     json.dump(robj, open(ROUTING_FILE, "w"), indent=2, ensure_ascii=False)
                     sh("xkeen -restart")
-                    msg = f"Пул обновлен ({len(pool_list)} серв., fallback: {pool_list[0]}) и Xray перезапущен!"
+                    b1_name = main_b.get("tag", "balancer-1") if ("routing" in robj and robj["routing"].get("balancers")) else "balancer-1"
+                    msg = f"Пул {b1_name} обновлен ({len(pool_list)} серв., fallback: {pool_list[0]}) и Xray перезапущен!"
+            elif act == "save_pool2":
+                if not pool2_list:
+                    msg, is_err = "Ошибка: выберите хотя бы один сервер для второго пула!", True
+                else:
+                    robj = json.load(open(ROUTING_FILE, encoding="utf-8"))
+                    b2_obj = _find_second_balancer(robj)
+                    if b2_obj is not None:
+                        auto_fb = pick_auto_fallback(pool2_list, get_metrics())
+                        b2_obj["selector"] = pool2_list
+                        b2_obj["fallbackTag"] = auto_fb
+                        if "burstObservatory" in robj:
+                            all_subj = []
+                            for b in robj["routing"]["balancers"]:
+                                for s in b.get("selector", []):
+                                    if s not in all_subj:
+                                        all_subj.append(s)
+                            robj["burstObservatory"]["subjectSelector"] = all_subj
+                        json.dump(robj, open(ROUTING_FILE, "w", encoding="utf-8"), indent=2, ensure_ascii=False)
+                        sh("xkeen -restart")
+                        msg = f"Пул {b2_obj.get('tag', 'balancer-2')} обновлен ({len(pool2_list)} серв., авто-fallback: {auto_fb}) и Xray перезапущен!"
+                    else:
+                        msg, is_err = "Ошибка: второй балансировщик не найден в 05_routing.json!", True
             elif act == "save_subs":
                 old_subs = json.load(open(SUBS_JSON)) if os.path.exists(SUBS_JSON) else []
                 new_subs = []
