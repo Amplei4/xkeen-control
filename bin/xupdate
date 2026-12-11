@@ -8,21 +8,19 @@ mkdir -p "$TMP"
 download_file() {
   URL="$1"
   OUT="$2"
-  curl -fsSL --connect-timeout 5 -m 15 "$URL" -o "$OUT" 2>/dev/null || \
-  curl -fsSL --connect-timeout 6 -m 20 -x socks5h://127.0.0.1:10808 "$URL" -o "$OUT"
+  curl -fsSL --connect-timeout 6 -m 20 --retry 1 "$URL" -o "$OUT" 2>/dev/null || \
+  curl -fsSL --connect-timeout 10 -m 25 --retry 2 -x socks5h://127.0.0.1:10808 "$URL" -o "$OUT"
 }
 
 echo "Скачивание обновлений из Amplei4/xkeen-control..."
-PIDS=""
+FAIL=0
 for F in bin/xui bin/xsub bin/xserver bin/xupdate init.d/S98xui netfilter.d/100-mss.sh; do
   NAME=$(basename "$F")
-  download_file "$REPO/$F" "$TMP/$NAME" &
-  PIDS="$PIDS $!"
-done
-
-FAIL=0
-for PID in $PIDS; do
-  wait "$PID" || FAIL=1
+  if ! download_file "$REPO/$F" "$TMP/$NAME"; then
+    echo "Не удалось скачать $F"
+    FAIL=1
+    break
+  fi
 done
 
 if [ "$FAIL" -ne 0 ]; then
