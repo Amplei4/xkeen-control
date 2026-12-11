@@ -1,6 +1,7 @@
 #!/opt/bin/python3
 import os, re, sys, json, base64, subprocess
 
+os.environ["PATH"] = "/opt/bin:/opt/sbin:" + os.environ.get("PATH", "")
 SUBS_TXT = "/opt/etc/xray/subs.txt"
 COUNTRIES_TXT = "/opt/etc/xray/countries.txt"
 SUBS_JSON = "/opt/etc/xray/subs.json"
