@@ -6,12 +6,18 @@ echo "=== Установка XKeen Control ==="
 
 which python3 >/dev/null 2>&1 || (opkg update && opkg install python3-light)
 
-mkdir -p /opt/etc/xray/configs /opt/bin /opt/etc/init.d
+mkdir -p /opt/etc/xray/configs /opt/bin /opt/etc/init.d /opt/etc/ndm/netfilter.d
 cp "$DIR/bin/xserver" "$DIR/bin/xsub" "$DIR/bin/xui" "$DIR/bin/xupdate" /opt/bin/
 chmod +x /opt/bin/xserver /opt/bin/xsub /opt/bin/xui /opt/bin/xupdate
 
 cp "$DIR/init.d/S98xui" /opt/etc/init.d/
 chmod +x /opt/etc/init.d/S98xui
+
+if [ -f "$DIR/netfilter.d/100-mss.sh" ]; then
+  cp -f "$DIR/netfilter.d/100-mss.sh" /opt/etc/ndm/netfilter.d/100-mss.sh
+  chmod 755 /opt/etc/ndm/netfilter.d/100-mss.sh
+  table=mangle /opt/etc/ndm/netfilter.d/100-mss.sh || true
+fi
 
 cp "$DIR/configs/"*.json /opt/etc/xray/configs/
 
