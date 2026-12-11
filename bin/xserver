@@ -5,7 +5,7 @@ ROUTING_CONF="/opt/etc/xray/configs/05_routing.json"
 API="127.0.0.1:10085"
 BALANCER="vpn-balancer"
 PING_URL="http://connectivitycheck.gstatic.com/generate_204"
-SPEED_URL="http://ipv4.download.thinkbroadband.com/100MB.zip"
+SPEED_URL="https://fsn1-speed.hetzner.com/100MB.bin"
 
 TAGS=$(awk '
   /"tag"[[:space:]]*:/ {
