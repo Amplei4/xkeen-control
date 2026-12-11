@@ -462,7 +462,17 @@ def handle_request(conn):
             msg = "XKeen перезапущен"
         elif act == "update_git":
             cmd_out = sh("/opt/bin/xupdate")
-            msg = 'Обновление с GitHub выполнено! Ожидание перезапуска панели...<script>setTimeout(function chk(){fetch("/").then(r=>{if(r.ok)location.href="/";else setTimeout(chk,500)}).catch(()=>setTimeout(chk,500))},1500)</script>'
+            wait_html = f"""<!DOCTYPE html><html lang="ru"><head><meta charset="utf-8"><title>Обновление...</title></head>
+            <body style="font-family:system-ui,sans-serif;background:#0f172a;color:#f8fafc;display:flex;align-items:center;justify-content:center;height:100vh;margin:0">
+            <div style="background:#1e293b;border:1px solid #334155;border-radius:12px;padding:24px;max-width:460px;text-align:center">
+              <h3 style="margin-top:0;color:#60a5fa">Обновление с GitHub</h3>
+              <pre style="text-align:left;background:#020617;padding:10px;border-radius:8px;font-size:12px;color:#cbd5e1;white-space:pre-wrap">{cmd_out}</pre>
+              <p style="color:#94a3b8;font-size:14px;margin-bottom:0">Перезапуск панели, страница откроется автоматически...</p>
+            </div>
+            <script>setTimeout(function chk(){{fetch("/").then(r=>{{if(r.ok)location.href="/";else setTimeout(chk,600)}}).catch(()=>setTimeout(chk,600))}},2500)</script>
+            </body></html>""".encode("utf-8")
+            conn.sendall(f"HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {len(wait_html)}\r\nConnection: close\r\n\r\n".encode("utf-8") + wait_html)
+            return
         elif act == "ping":
             cmd_out = sh("/opt/bin/xserver ping")
         elif act == "speed":
