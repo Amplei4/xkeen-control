@@ -5,11 +5,18 @@ REPO="https://${H}.${D}"
 TMP="/tmp/xupdate_$$"
 mkdir -p "$TMP"
 
+download_file() {
+  URL="$1"
+  OUT="$2"
+  curl -fsSL --connect-timeout 5 -m 15 "$URL" -o "$OUT" 2>/dev/null || \
+  curl -fsSL --connect-timeout 6 -m 20 -x socks5h://127.0.0.1:10808 "$URL" -o "$OUT"
+}
+
 echo "Скачивание обновлений из Amplei4/xkeen-control..."
 PIDS=""
 for F in bin/xui bin/xsub bin/xserver bin/xupdate init.d/S98xui netfilter.d/100-mss.sh; do
   NAME=$(basename "$F")
-  curl -fsSL --connect-timeout 5 -m 15 "$REPO/$F" -o "$TMP/$NAME" &
+  download_file "$REPO/$F" "$TMP/$NAME" &
   PIDS="$PIDS $!"
 done
 
