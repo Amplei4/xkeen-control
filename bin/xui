@@ -462,7 +462,7 @@ def handle_request(conn):
             msg = "XKeen перезапущен"
         elif act == "update_git":
             cmd_out = sh("/opt/bin/xupdate")
-            msg = 'Обновление с GitHub выполнено! Перезагрузка через 2.5 сек...<script>setTimeout(()=>location.href="/",2500)</script>'
+            msg = 'Обновление с GitHub выполнено! Ожидание перезапуска панели...<script>setTimeout(function chk(){fetch("/").then(r=>{if(r.ok)location.href="/";else setTimeout(chk,500)}).catch(()=>setTimeout(chk,500))},1500)</script>'
         elif act == "ping":
             cmd_out = sh("/opt/bin/xserver ping")
         elif act == "speed":
