@@ -110,7 +110,10 @@ def fetch_lines(sub_url):
     clean_url = sub_url.split("#", 1)[0].strip()
     if clean_url.startswith("vless://"):
         return [sub_url]
-    out = subprocess.check_output(["curl", "-s", "-L", "-A", "v2rayN/6.40", "--connect-timeout", "10", "-m", "20", clean_url], stderr=subprocess.DEVNULL).decode("utf-8", "ignore").strip()
+    try:
+        out = subprocess.check_output(["curl", "-fsSL", "-A", "v2rayN/6.40", "--connect-timeout", "8", "-m", "18", clean_url], stderr=subprocess.DEVNULL).decode("utf-8", "ignore").strip()
+    except Exception:
+        out = subprocess.check_output(["curl", "-fsSL", "-A", "v2rayN/6.40", "--connect-timeout", "10", "-m", "20", "-x", "socks5h://127.0.0.1:10808", clean_url], stderr=subprocess.DEVNULL).decode("utf-8", "ignore").strip()
     if "vless://" not in out and out:
         out = base64.b64decode(out + "=" * (-len(out) % 4)).decode("utf-8", "ignore")
     return [line.strip() for line in out.splitlines() if line.strip().startswith("vless://")]
