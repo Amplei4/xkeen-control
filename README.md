@@ -30,7 +30,7 @@
 1. Установите `Entware` и базовый пакет `XKeen` на роутер Keenetic.
 2. Склонируйте репозиторий во временную директорию и запустите установщик:
    ```sh
-   git clone https://github.com /tmp/xc
+   git clone https://github.com/Amplei4/xkeen-control.git /tmp/xc
    sh /tmp/xc/install.sh
    ```
 3. Откройте панель управления в браузере по локальному IP-адресу роутера на порту `8765` (например, `http://192.168.1.1:8765`).
