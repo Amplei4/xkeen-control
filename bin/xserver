@@ -271,7 +271,7 @@ PYEOF
 
   if [ "$PY_RC" -eq 10 ]; then
     echo "Применение новых штрафов в Xray..."
-    xkeen -restart >/dev/null 2>&1
+    if command -v setsid >/dev/null 2>&1; then setsid /bin/sh -c "xkeen -restart" </dev/null >/dev/null 2>&1 & else nohup /bin/sh -c "xkeen -restart" </dev/null >/dev/null 2>&1 & fi
     echo "XKeen перезапущен."
     exit 0
   fi
