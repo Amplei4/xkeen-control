@@ -6,7 +6,7 @@ ROUTING_CONF="/opt/etc/xray/configs/05_routing.json"
 API="127.0.0.1:10085"
 BALANCER="vpn-balancer"
 PING_URL="https://cloudflare.com"
-SPEED_URL="https://hetzner.com"
+SPEED_URL="https://speed.cloudflare.com/__down?bytes=2621440"
 
 if [ "$1" = "help" ] || [ "$1" = "-h" ] || [ "$1" = "--help" ]; then
   echo "Использование: xserver [команда]"
@@ -139,7 +139,7 @@ if mode == "ping":
     print("=== Замер реального отклика через VPN (generate_204) ===")
     fn, workers = test_ping, min(4, len(items))
 else:
-    print("=== Замер скорости скачивания (Hetzner DE, последовательно) ===")
+    print("=== Замер скорости скачивания (Cloudflare, последовательно) ===")
     fn, workers = test_speed, 1
 
 sem, lock, results = threading.Semaphore(workers), threading.Lock(), {}
@@ -189,13 +189,7 @@ with open(lock_file, "w") as lf:
                 entry[hist_key] = hist
                 avg_val = sum(hist) / len(hist)
                 entry[mode] = f"{avg_val:.1f} {unit}"
-                if mode == "speed":
-                    if avg_val < 6.0:
-                        entry["slow_streak"], entry["ok_streak"] = entry.get("slow_streak", 0) + 1, 0
-                    elif avg_val >= 7.5:
-                        entry["ok_streak"], entry["slow_streak"] = entry.get("ok_streak", 0) + 1, 0
-                    else:
-                        entry["slow_streak"] = entry["ok_streak"] = 0
+                pass
             except Exception:
                 entry[mode] = res
         else:
@@ -228,8 +222,26 @@ if mode == "speed" and os.path.exists(routing_file) and os.environ.get("SKIP_COS
             preserved_costs = [c for c in old_costs if c.get("match") not in tested_patterns]
             generated_costs = []
 
+            ok_speeds = []
+            for t in results.keys():
+                h = data.get(t, {}).get("speed_hist", [])
+                if h:
+                    ok_speeds.append(sum(h) / len(h))
+            best_spd = max(ok_speeds) if ok_speeds else 0.0
+            low_thr = min(8.0, best_spd * 0.35) if best_spd > 0 else 6.0
+            high_thr = min(10.0, best_spd * 0.50) if best_spd > 0 else 7.5
+
             for tag in results.keys():
                 entry = data.get(tag, {})
+                h = entry.get("speed_hist", [])
+                if h and "ошибка" not in results.get(tag, ""):
+                    avg_v = sum(h) / len(h)
+                    if avg_v < low_thr:
+                        entry["slow_streak"], entry["ok_streak"] = entry.get("slow_streak", 0) + 1, 0
+                    elif avg_v >= high_thr:
+                        entry["ok_streak"], entry["slow_streak"] = entry.get("ok_streak", 0) + 1, 0
+                    else:
+                        entry["slow_streak"] = entry["ok_streak"] = 0
                 was_pen = tag in currently_penalized
                 should_pen = (entry.get("ok_streak", 0) < 2) if was_pen else (entry.get("slow_streak", 0) >= 2)
                 if should_pen:
