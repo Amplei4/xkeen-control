@@ -179,17 +179,42 @@ def main():
             active_prefixes.append(o["tag"])
     json.dump({"outbounds": head + new_nodes + tail}, open(OUT_FILE, "w"), indent=2, ensure_ascii=False)
     fallback_tag = head[0]["tag"] if (head and head[0].get("tag")) else "direct"
+    all_outbounds = head + new_nodes + tail
+    valid_tags = {o.get("tag") for o in all_outbounds if o.get("tag")}
+    proxy_tags = [o.get("tag") for o in (head + new_nodes) if o.get("tag")]
+
     if os.path.exists(ROUTING_FILE):
-        robj = json.load(open(ROUTING_FILE))
-        if active_prefixes and "burstObservatory" in robj:
-            robj["burstObservatory"]["subjectSelector"] = active_prefixes
-        if "routing" in robj and robj["routing"].get("balancers"):
+        robj = json.load(open(ROUTING_FILE, encoding="utf-8"))
+        bals = robj.get("routing", {}).get("balancers", [])
+        if bals:
             if active_prefixes:
-                robj["routing"]["balancers"][0]["selector"] = active_prefixes
-            robj["routing"]["balancers"][0]["fallbackTag"] = fallback_tag
-        json.dump(robj, open(ROUTING_FILE, "w"), indent=2, ensure_ascii=False)
+                bals[0]["selector"] = active_prefixes
+            bals[0]["fallbackTag"] = fallback_tag if fallback_tag in valid_tags else (proxy_tags[0] if proxy_tags else "direct")
+
+            for b in bals[1:]:
+                clean_sel = [sel for sel in b.get("selector", []) if any(t.startswith(sel) for t in proxy_tags)]
+                if not clean_sel and proxy_tags:
+                    clean_sel = [proxy_tags[0]]
+                b["selector"] = clean_sel
+                matched = [t for t in proxy_tags if any(t.startswith(sel) for sel in clean_sel)]
+                if b.get("fallbackTag") not in valid_tags:
+                    b["fallbackTag"] = matched[0] if matched else (proxy_tags[0] if proxy_tags else "direct")
+
+        if "burstObservatory" in robj:
+            all_subj = []
+            for b in bals:
+                for sel in b.get("selector", []):
+                    if sel not in all_subj:
+                        all_subj.append(sel)
+            robj["burstObservatory"]["subjectSelector"] = all_subj or active_prefixes
+
+        json.dump(robj, open(ROUTING_FILE, "w", encoding="utf-8"), indent=2, ensure_ascii=False)
     print(f"Записано {len(new_nodes)} серверов + {len(head)} постоянных. Префиксы: {', '.join(active_prefixes)}. Fallback: {fallback_tag}")
-    os.system("xkeen -restart")
+    rc = os.system("XRAY_LOCATION_ASSET=/opt/etc/xray/dat xray run -test -confdir /opt/etc/xray/configs >/dev/null 2>&1")
+    if rc == 0:
+        os.system("xkeen -restart")
+    else:
+        print("Ошибка проверки конфигурации Xray! Рестарт отменён.")
 
 if __name__ == "__main__":
     main()
