@@ -133,6 +133,39 @@ def load_subs():
             items.append({"prefix": pref, "url": url, "available": [], "selected": def_sel})
     return items
 
+import shutil, time
+
+BACKUP_DIR = "/opt/etc/xray/configs/backups"
+
+def make_backup(paths):
+    os.makedirs(BACKUP_DIR, exist_ok=True)
+    ts = time.strftime("%Y%m%d_%H%M%S")
+    bak_sub = os.path.join(BACKUP_DIR, f"xsub_{ts}")
+    os.makedirs(bak_sub, exist_ok=True)
+    saved = {}
+    for p in paths:
+        if os.path.exists(p):
+            dst = os.path.join(bak_sub, os.path.basename(p))
+            shutil.copy2(p, dst)
+            saved[p] = dst
+    baks = sorted([os.path.join(BACKUP_DIR, d) for d in os.listdir(BACKUP_DIR) if d.startswith("xsub_")])
+    for old_b in baks[:-5]:
+        shutil.rmtree(old_b, ignore_errors=True)
+    return saved
+
+def restore_backup(saved):
+    for orig, bak in saved.items():
+        if os.path.exists(bak):
+            shutil.copy2(bak, orig)
+
+def atomic_write_json(path, obj):
+    tmp = f"{path}.tmp.{os.getpid()}"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(obj, f, indent=2, ensure_ascii=False)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
+
 def main():
     subs = load_subs()
     if not subs:
@@ -167,7 +200,8 @@ def main():
         except Exception as e:
             print(f"Ошибка загрузки {url[:40]}...: {e}")
 
-    json.dump(subs, open(SUBS_JSON, "w"), indent=2, ensure_ascii=False)
+    bak_map = make_backup([SUBS_JSON, OUT_FILE, ROUTING_FILE])
+    atomic_write_json(SUBS_JSON, subs)
     if not new_nodes:
         print("Не удалось получить ни одного сервера.")
         sys.exit(1)
@@ -177,7 +211,7 @@ def main():
     for o in head:
         if o.get("tag") and o["tag"] not in active_prefixes:
             active_prefixes.append(o["tag"])
-    json.dump({"outbounds": head + new_nodes + tail}, open(OUT_FILE, "w"), indent=2, ensure_ascii=False)
+    atomic_write_json(OUT_FILE, {"outbounds": head + new_nodes + tail})
     fallback_tag = head[0]["tag"] if (head and head[0].get("tag")) else "direct"
     all_outbounds = head + new_nodes + tail
     valid_tags = {o.get("tag") for o in all_outbounds if o.get("tag")}
@@ -208,13 +242,14 @@ def main():
                         all_subj.append(sel)
             robj["burstObservatory"]["subjectSelector"] = all_subj or active_prefixes
 
-        json.dump(robj, open(ROUTING_FILE, "w", encoding="utf-8"), indent=2, ensure_ascii=False)
+        atomic_write_json(ROUTING_FILE, robj)
     print(f"Записано {len(new_nodes)} серверов + {len(head)} постоянных. Префиксы: {', '.join(active_prefixes)}. Fallback: {fallback_tag}")
     rc = os.system("XRAY_LOCATION_ASSET=/opt/etc/xray/dat xray run -test -confdir /opt/etc/xray/configs >/dev/null 2>&1")
     if rc == 0:
         os.system("(exec </dev/null >/dev/null 2>&1; if command -v setsid >/dev/null 2>&1; then setsid /bin/sh -c 'sleep 1; xkeen -restart' </dev/null >/dev/null 2>&1 & else nohup /bin/sh -c 'sleep 1; xkeen -restart' </dev/null >/dev/null 2>&1 & fi)")
     else:
-        print("Ошибка проверки конфигурации Xray! Рестарт отменён.")
+        restore_backup(bak_map)
+        print("Ошибка проверки конфигурации Xray! Выполнен автоматический откат из бэкапа.")
 
 if __name__ == "__main__":
     main()

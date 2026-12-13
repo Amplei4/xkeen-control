@@ -3,7 +3,24 @@ H="raw.githubusercontent"
 D="com/Amplei4/xkeen-control/main"
 REPO="https://${H}.${D}"
 TMP="/tmp/xupdate_$$"
-mkdir -p "$TMP"
+BAK="/tmp/xupdate_bak_$$"
+mkdir -p "$TMP" "$BAK"
+
+cleanup() {
+  rm -rf "$TMP" "$BAK"
+}
+
+rollback() {
+  echo "Сбой обновления! Откат к предыдущей рабочей версии..."
+  for F in xui xsub xserver xupdate; do
+    [ -f "$BAK/$F" ] && cp "$BAK/$F" "/opt/bin/$F" && chmod +x "/opt/bin/$F"
+  done
+  [ -f "$BAK/S98xui" ] && cp "$BAK/S98xui" /opt/etc/init.d/S98xui && chmod +x /opt/etc/init.d/S98xui
+  [ -f "$BAK/100-mss.sh" ] && cp "$BAK/100-mss.sh" /opt/etc/ndm/netfilter.d/100-mss.sh && chmod 755 /opt/etc/ndm/netfilter.d/100-mss.sh
+  cleanup
+  /opt/etc/init.d/S98xui restart >/dev/null 2>&1 || true
+  exit 1
+}
 
 download_file() {
   URL="$1"
@@ -13,44 +30,59 @@ download_file() {
 }
 
 echo "Скачивание обновлений из Amplei4/xkeen-control..."
-FAIL=0
 for F in bin/xui bin/xsub bin/xserver bin/xupdate init.d/S98xui netfilter.d/100-mss.sh; do
   NAME=$(basename "$F")
-  if ! download_file "$REPO/$F" "$TMP/$NAME"; then
-    echo "Не удалось скачать $F"
-    FAIL=1
-    break
+  if ! download_file "$REPO/$F" "$TMP/$NAME" || [ ! -s "$TMP/$NAME" ]; then
+    echo "Ошибка загрузки файла: $F"
+    cleanup
+    exit 1
   fi
 done
 
-if [ "$FAIL" -ne 0 ]; then
-  echo "Ошибка загрузки файлов с GitHub!"
-  rm -rf "$TMP"
-  exit 1
-fi
+/opt/bin/python3 -m py_compile "$TMP/xui" "$TMP/xsub" || { echo "Ошибка синтаксиса Python! Обновление отменено."; cleanup; exit 1; }
 
-/opt/bin/python3 -m py_compile "$TMP/xui" "$TMP/xsub" || { echo "Ошибка синтаксиса! Отменено."; rm -rf "$TMP"; exit 1; }
+# Создаём бэкап текущих файлов перед заменой
+for F in xui xsub xserver xupdate; do
+  [ -f "/opt/bin/$F" ] && cp "/opt/bin/$F" "$BAK/$F"
+done
+[ -f /opt/etc/init.d/S98xui ] && cp /opt/etc/init.d/S98xui "$BAK/S98xui"
+[ -f /opt/etc/ndm/netfilter.d/100-mss.sh ] && cp /opt/etc/ndm/netfilter.d/100-mss.sh "$BAK/100-mss.sh"
 
-cp "$TMP/xui" "$TMP/xsub" "$TMP/xserver" "$TMP/xupdate" /opt/bin/
-chmod +x /opt/bin/xui /opt/bin/xsub /opt/bin/xserver /opt/bin/xupdate
-cp "$TMP/S98xui" /opt/etc/init.d/S98xui
-chmod +x /opt/etc/init.d/S98xui
+# Атомарно устанавливаем новые файлы через mv
+for F in xui xsub xserver xupdate; do
+  chmod +x "$TMP/$F"
+  mv -f "$TMP/$F" "/opt/bin/$F" || rollback
+done
+chmod +x "$TMP/S98xui"
+mv -f "$TMP/S98xui" /opt/etc/init.d/S98xui || rollback
 
 mkdir -p /opt/etc/ndm/netfilter.d
-cp "$TMP/100-mss.sh" /opt/etc/ndm/netfilter.d/100-mss.sh
-chmod 755 /opt/etc/ndm/netfilter.d/100-mss.sh
+chmod 755 "$TMP/100-mss.sh"
+mv -f "$TMP/100-mss.sh" /opt/etc/ndm/netfilter.d/100-mss.sh || rollback
 table=mangle /opt/etc/ndm/netfilter.d/100-mss.sh || true
 
-rm -rf "$TMP"
 echo "Файлы успешно обновлены! Перезапуск веб-панели..."
 
-# Полностью отвязываем перезапуск от пайпов веб-панели
+# Полностью отвязываем перезапуск от пайпов веб-панели с проверкой старта и авто-откатом
 (
   exec </dev/null >/dev/null 2>&1
+  RUNNER='
+    sleep 2
+    /opt/etc/init.d/S98xui restart
+    sleep 1
+    if ! ps | grep -q "[{]xui}"; then
+      for F in xui xsub xserver xupdate; do
+        [ -f "'"$BAK"'/$F" ] && cp "'"$BAK"'/$F" "/opt/bin/$F" && chmod +x "/opt/bin/$F"
+      done
+      [ -f "'"$BAK"'/S98xui" ] && cp "'"$BAK"'/S98xui" /opt/etc/init.d/S98xui && chmod +x /opt/etc/init.d/S98xui
+      /opt/etc/init.d/S98xui restart
+    fi
+    rm -rf "'"$TMP"'" "'"$BAK"'"
+  '
   if command -v setsid >/dev/null 2>&1; then
-    setsid /bin/sh -c 'sleep 2; /opt/etc/init.d/S98xui restart' </dev/null >/dev/null 2>&1 &
+    setsid /bin/sh -c "$RUNNER" </dev/null >/dev/null 2>&1 &
   else
-    nohup /bin/sh -c 'sleep 2; /opt/etc/init.d/S98xui restart' </dev/null >/dev/null 2>&1 &
+    nohup /bin/sh -c "$RUNNER" </dev/null >/dev/null 2>&1 &
   fi
 ) &
 exit 0
