@@ -458,7 +458,7 @@ def handle_request(conn):
             sh("xkeen -stop")
             msg = "XKeen остановлен"
         elif act == "restart":
-            sh("xkeen -restart")
+            sh("(exec </dev/null >/dev/null 2>&1; if command -v setsid >/dev/null 2>&1; then setsid /bin/sh -c 'sleep 1; xkeen -restart' </dev/null >/dev/null 2>&1 & else nohup /bin/sh -c 'sleep 1; xkeen -restart' </dev/null >/dev/null 2>&1 & fi)")
             msg = "XKeen перезапущен"
         elif act == "update_git":
             cmd_out = sh("/opt/bin/xupdate")
@@ -537,7 +537,7 @@ def handle_request(conn):
                                             all_subj.append(s)
                             robj["burstObservatory"]["subjectSelector"] = all_subj
                     json.dump(robj, open(ROUTING_FILE, "w"), indent=2, ensure_ascii=False)
-                    sh("xkeen -restart")
+                    sh("(exec </dev/null >/dev/null 2>&1; if command -v setsid >/dev/null 2>&1; then setsid /bin/sh -c 'sleep 1; xkeen -restart' </dev/null >/dev/null 2>&1 & else nohup /bin/sh -c 'sleep 1; xkeen -restart' </dev/null >/dev/null 2>&1 & fi)")
                     b1_name = main_b.get("tag", "balancer-1") if ("routing" in robj and robj["routing"].get("balancers")) else "balancer-1"
                     msg = f"Пул {b1_name} обновлен ({len(pool_list)} серв., fallback: {pool_list[0]}) и Xray перезапущен!"
             elif act == "save_pool2":
@@ -558,7 +558,7 @@ def handle_request(conn):
                                         all_subj.append(s)
                             robj["burstObservatory"]["subjectSelector"] = all_subj
                         json.dump(robj, open(ROUTING_FILE, "w", encoding="utf-8"), indent=2, ensure_ascii=False)
-                        sh("xkeen -restart")
+                        sh("(exec </dev/null >/dev/null 2>&1; if command -v setsid >/dev/null 2>&1; then setsid /bin/sh -c 'sleep 1; xkeen -restart' </dev/null >/dev/null 2>&1 & else nohup /bin/sh -c 'sleep 1; xkeen -restart' </dev/null >/dev/null 2>&1 & fi)")
                         msg = f"Пул {b2_obj.get('tag', 'balancer-2')} обновлен ({len(pool2_list)} серв., авто-fallback: {auto_fb}) и Xray перезапущен!"
                     else:
                         msg, is_err = "Ошибка: второй балансировщик не найден в 05_routing.json!", True
@@ -594,7 +594,7 @@ def handle_request(conn):
                                 f.write(backup)
                             msg, is_err, cmd_out = "Ошибка проверки конфига Xray! Изменения отменены:", True, err_txt
                         else:
-                            sh("xkeen -restart")
+                            sh("(exec </dev/null >/dev/null 2>&1; if command -v setsid >/dev/null 2>&1; then setsid /bin/sh -c 'sleep 1; xkeen -restart' </dev/null >/dev/null 2>&1 & else nohup /bin/sh -c 'sleep 1; xkeen -restart' </dev/null >/dev/null 2>&1 & fi)")
                             msg = "Маршруты проверены, сохранены и применены!"
                 except Exception as e:
                     msg, is_err = f"Ошибка синтаксиса JSON: {e}", True

@@ -212,7 +212,7 @@ def main():
     print(f"Записано {len(new_nodes)} серверов + {len(head)} постоянных. Префиксы: {', '.join(active_prefixes)}. Fallback: {fallback_tag}")
     rc = os.system("XRAY_LOCATION_ASSET=/opt/etc/xray/dat xray run -test -confdir /opt/etc/xray/configs >/dev/null 2>&1")
     if rc == 0:
-        os.system("xkeen -restart")
+        os.system("(exec </dev/null >/dev/null 2>&1; if command -v setsid >/dev/null 2>&1; then setsid /bin/sh -c 'sleep 1; xkeen -restart' </dev/null >/dev/null 2>&1 & else nohup /bin/sh -c 'sleep 1; xkeen -restart' </dev/null >/dev/null 2>&1 & fi)")
     else:
         print("Ошибка проверки конфигурации Xray! Рестарт отменён.")
 
