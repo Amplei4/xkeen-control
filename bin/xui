@@ -14,6 +14,11 @@ CONF_DIR = "/opt/etc/xray/configs"
 LOG_FILE = "/opt/var/log/xray/error.log"
 
 
+import html
+
+def esc(s):
+    return html.escape(str(s), quote=True)
+
 def sh(cmd):
     try:
         return subprocess.check_output(cmd, shell=True, stderr=subprocess.STDOUT).decode("utf-8", "ignore")
@@ -324,7 +329,7 @@ def render_page(tab="servers", msg="", cmd_out="", add_new=False, is_err=False):
             pen = get_tag_penalty(tag, costs)
             if pen > 0: st += f' <span style="background:#7c2d12;color:#fdba74;padding:2px 6px;border-radius:6px;font-size:11px;font-weight:600;">+{pen} мс</span>'
             m = metrics.get(tag, {})
-            rows += f'<tr{bg}><td><input type="checkbox" class="pchk" name="pool" value="{tag}" {chk} style="width:16px;height:16px;cursor:pointer;"></td><td><b>{tag}</b></td><td>{fmt_m(m.get("ping",""),"ping")}</td><td>{fmt_m(m.get("speed",""),"speed")}</td><td>{mb} МБ</td><td>{st}</td><td><a class="btn sm" href="/?act=select&tag={tag}">Выбрать</a></td></tr>'
+            rows += f'<tr{bg}><td><input type="checkbox" class="pchk" name="pool" value="{esc(tag)}" {chk} style="width:16px;height:16px;cursor:pointer;"></td><td><b>{esc(tag)}</b></td><td>{fmt_m(m.get("ping",""),"ping")}</td><td>{fmt_m(m.get("speed",""),"speed")}</td><td>{mb} МБ</td><td>{st}</td><td><a class="btn sm" href="/?act=select&tag={tag}">Выбрать</a></td></tr>'
             if b2_tag:
                 in_pool2 = any(tag.startswith(sel) for sel in selectors2)
                 chk2 = "checked" if in_pool2 else ""
@@ -334,14 +339,14 @@ def render_page(tab="servers", msg="", cmd_out="", add_new=False, is_err=False):
                 st2 = '<b style="color:#22c55e;">Активен</b>' if is_act2 else ('<span style="color:#cbd5e1;">В пуле</span>' if in_pool2 else '<span style="color:#64748b;">Откл.</span>')
                 if is_fb2:
                     st2 += ' <span style="background:#581c87;color:#e9d5ff;padding:2px 6px;border-radius:6px;font-size:11px;font-weight:600;">Fallback (авто)</span>'
-                rows2 += f'<tr{bg2}><td><input type="checkbox" class="pchk2" name="pool2" value="{tag}" {chk2} style="width:16px;height:16px;cursor:pointer;"></td><td><b>{tag}</b></td><td>{fmt_m(m.get("ping",""),"ping")}</td><td>{fmt_m(m.get("speed",""),"speed")}</td><td>{mb} МБ</td><td>{st2}</td></tr>'
+                rows2 += f'<tr{bg2}><td><input type="checkbox" class="pchk2" name="pool2" value="{esc(tag)}" {chk2} style="width:16px;height:16px;cursor:pointer;"></td><td><b>{esc(tag)}</b></td><td>{fmt_m(m.get("ping",""),"ping")}</td><td>{fmt_m(m.get("speed",""),"speed")}</td><td>{mb} МБ</td><td>{st2}</td></tr>'
 
     x_st, x_btns = get_xray_ui()
     mem = get_mem()
     badge_cls = "manual" if mode == "РУЧНОЙ" else "auto"
     notice_cls = "notice err" if is_err else "notice"
     notice = f'<div class="{notice_cls}">{msg}</div>' if msg else ""
-    out_box = f'<details open style="margin-bottom:12px;"><summary style="cursor:pointer;color:#93c5fd;font-weight:600;user-select:none;padding:6px 0;">Результаты выполнения (свернуть/развернуть)</summary><pre style="margin-top:6px;">{cmd_out}</pre></details>' if cmd_out else ""
+    out_box = f'<details open style="margin-bottom:12px;"><summary style="cursor:pointer;color:#93c5fd;font-weight:600;user-select:none;padding:6px 0;">Результаты выполнения (свернуть/развернуть)</summary><pre style="margin-top:6px;">{esc(cmd_out)}</pre></details>' if cmd_out else ""
 
     body = ""
     if tab == "servers":
@@ -391,13 +396,13 @@ def render_page(tab="servers", msg="", cmd_out="", add_new=False, is_err=False):
         body = render_subs_tab(out_box, add_new)
     elif tab == "static":
         txt = open(STATIC_FILE).read() if os.path.exists(STATIC_FILE) else ""
-        body = f'<form method="POST" action="/?tab=static&act=save_static"><textarea name="content">{txt}</textarea><div class="toolbar" style="margin-top:10px;"><button class="btn green" type="submit">Сохранить и применить</button></div></form>'
+        body = f'<form method="POST" action="/?tab=static&act=save_static"><textarea name="content">{esc(txt)}</textarea><div class="toolbar" style="margin-top:10px;"><button class="btn green" type="submit">Сохранить и применить</button></div></form>'
     elif tab == "routing":
         txt = open(ROUTING_FILE).read() if os.path.exists(ROUTING_FILE) else ""
-        body = f'<form method="POST" action="/?tab=routing&act=save_routing"><textarea name="content" style="height:380px;">{txt}</textarea><div class="toolbar" style="margin-top:10px;"><button class="btn green" type="submit">Сохранить и перезапустить</button></div></form>'
+        body = f'<form method="POST" action="/?tab=routing&act=save_routing"><textarea name="content" style="height:380px;">{esc(txt)}</textarea><div class="toolbar" style="margin-top:10px;"><button class="btn green" type="submit">Сохранить и перезапустить</button></div></form>'
     elif tab == "logs":
         logs = sh(f"tail -n 45 {LOG_FILE} 2>/dev/null") or "Лог пуст"
-        body = f'<div class="toolbar"><a class="btn sm" href="/?tab=logs">Обновить</a></div><pre>{logs}</pre>'
+        body = f'<div class="toolbar"><a class="btn sm" href="/?tab=logs">Обновить</a></div><pre>{esc(logs)}</pre>'
 
     return f"""<!DOCTYPE html>
 <html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -501,7 +506,7 @@ def handle_request(conn):
             <body style="font-family:system-ui,sans-serif;background:#0f172a;color:#f8fafc;display:flex;align-items:center;justify-content:center;height:100vh;margin:0">
             <div style="background:#1e293b;border:1px solid #334155;border-radius:12px;padding:24px;max-width:460px;text-align:center">
               <h3 style="margin-top:0;color:#60a5fa">Обновление с GitHub</h3>
-              <pre style="text-align:left;background:#020617;padding:10px;border-radius:8px;font-size:12px;color:#cbd5e1;white-space:pre-wrap">{cmd_out}</pre>
+              <pre style="text-align:left;background:#020617;padding:10px;border-radius:8px;font-size:12px;color:#cbd5e1;white-space:pre-wrap">{esc(cmd_out)}</pre>
               <p style="color:#94a3b8;font-size:14px;margin-bottom:0">Перезапуск панели, страница откроется автоматически...</p>
             </div>
             <script>setTimeout(function chk(){{fetch("/").then(r=>{{if(r.ok)location.href="/";else setTimeout(chk,600)}}).catch(()=>setTimeout(chk,600))}},2500)</script>
