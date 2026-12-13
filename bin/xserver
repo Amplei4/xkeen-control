@@ -1,41 +1,43 @@
 #!/bin/sh
+export PATH="/opt/bin:/opt/sbin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
 
 CONF="/opt/etc/xray/configs/04_outbounds.json"
 ROUTING_CONF="/opt/etc/xray/configs/05_routing.json"
 API="127.0.0.1:10085"
 BALANCER="vpn-balancer"
-PING_URL="https://cp.cloudflare.com/generate_204"
-SPEED_URL="https://fsn1-speed.hetzner.com/100MB.bin"
-
-TAGS=$(awk '
-  /"tag"[[:space:]]*:/ {
-    line = $0
-    sub(/.*"tag"[[:space:]]*:[[:space:]]*"/, "", line)
-    sub(/".*/, "", line)
-    if (line != "" && line != "direct" && line != "block") {
-      print line
-    }
-  }
-' "$CONF")
-[ -n "$TAGS_FILTER" ] && TAGS="$TAGS_FILTER"
+PING_URL="https://cloudflare.com"
+SPEED_URL="https://hetzner.com"
 
 if [ "$1" = "help" ] || [ "$1" = "-h" ] || [ "$1" = "--help" ]; then
   echo "Использование: xserver [команда]"
   echo ""
   echo "  (без параметров)  Мгновенный статус, режим и статистика трафика"
   echo "  <ИМЯ_СЕРВЕРА>     Ручное переключение на указанный сервер"
+  echo "  set <ИМЯ>         Ручное переключение (в т.ч. для имён ping/speed/auto/help)"
   echo "  auto              Возврат к автоматическому выбору (leastLoad)"
   echo "  ping              Быстрый параллельный замер отклика (generate_204)"
-  echo "  speed             Быстрый замер скорости скачивания (Hetzner DE)"
+  echo "  speed             Последовательный замер скорости скачивания (Hetzner DE)"
   echo "  help              Показать эту справку"
   exit 0
 fi
 
+TAGS=$(/opt/bin/python3 - "$CONF" << 'PYTAGS'
+import sys, json, re
+try:
+    raw = open(sys.argv[1], "r", encoding="utf-8").read()
+    data = json.loads(re.sub(r'(^|[^:\\])//.*', r'\1', raw))
+    skip = {"freedom", "blackhole", "dns"}
+    for ob in data.get("outbounds", []):
+        tag = ob.get("tag", "").strip()
+        if tag and tag not in ("direct", "block") and ob.get("protocol", "").lower() not in skip:
+            print(tag)
+except Exception:
+    pass
+PYTAGS
+)
+
 if [ "$1" = "ping" ] || [ "$1" = "speed" ]; then
-  if [ -z "$TAGS" ]; then
-    echo "Не найдены прокси-серверы в $CONF"
-    exit 1
-  fi
+  [ -z "$TAGS" ] && echo "Не найдены прокси-серверы в $CONF" && exit 1
 
   TMP_CONF="/tmp/xray_test_$$.json"
   TMP_LOG="/tmp/xray_test_$$.log"
@@ -47,47 +49,35 @@ if [ "$1" = "ping" ] || [ "$1" = "speed" ]; then
   }
   trap cleanup EXIT INT TERM
 
-  INBOUNDS=""
-  RULES=""
-  PAIRS=""
-  PORT=10911
-  IDX=1
-
-  for TAG in $TAGS; do
-    [ "$IDX" -gt 1 ] && INBOUNDS="$INBOUNDS," && RULES="$RULES,"
-    INBOUNDS="$INBOUNDS
-      { \"tag\": \"t-in-$IDX\", \"listen\": \"127.0.0.1\", \"port\": $PORT, \"protocol\": \"socks\", \"settings\": { \"udp\": true } }"
-    RULES="$RULES
-        { \"type\": \"field\", \"inboundTag\": [\"t-in-$IDX\"], \"outboundTag\": \"$TAG\" }"
-    PAIRS="$PAIRS $TAG:$PORT"
-    PORT=$((PORT + 1))
-    IDX=$((IDX + 1))
-  done
-  
-  cat << JSON > "$TMP_CONF"
-{
-  "log": { "loglevel": "warning" },
-  "inbounds": [$INBOUNDS
-  ],
-  "routing": {
-    "rules": [$RULES
-    ]
-  }
-}
-JSON
+  PAIRS=$(/opt/bin/python3 - "$TMP_CONF" "$TAGS" "$TAGS_FILTER" << 'PYCONF'
+import sys, json
+all_tags = [t.strip() for t in sys.argv[2].splitlines() if t.strip()]
+flt = [t.strip() for t in sys.argv[3].split() if t.strip()]
+tags = flt if flt else all_tags
+inbounds, rules, pairs = [], [], []
+port = 10911
+for idx, tag in enumerate(tags, 1):
+    in_tag = f"t-in-{idx}"
+    inbounds.append({"tag": in_tag, "listen": "127.0.0.1", "port": port, "protocol": "socks", "settings": {"udp": True}})
+    rules.append({"type": "field", "inboundTag": [in_tag], "outboundTag": tag})
+    pairs.append(f"{tag}:{port}")
+    port += 1
+with open(sys.argv[1], "w", encoding="utf-8") as f:
+    json.dump({"log": {"loglevel": "warning"}, "inbounds": inbounds, "routing": {"rules": rules}}, f, indent=2, ensure_ascii=False)
+print(" ".join(pairs))
+PYCONF
+)
+  [ -z "$PAIRS" ] && echo "Список серверов для теста пуст." && exit 1
 
   XRAY_LOCATION_ASSET=/opt/etc/xray/dat xray run -c "$CONF" -c "$TMP_CONF" >"$TMP_LOG" 2>&1 &
   XPID=$!
 
-  /opt/bin/python3 - "$1" "$PING_URL" "$SPEED_URL" $PAIRS << 'PYEOF'
-import sys, os, json, time, socket, subprocess, threading
+  /opt/bin/python3 - "$1" "$PING_URL" "$SPEED_URL" "$ROUTING_CONF" "$BALANCER" "$TMP_LOG" $PAIRS << 'PYEOF'
+import sys, os, re, json, time, fcntl, socket, subprocess, threading
 
-mode = sys.argv[1]
-ping_url = sys.argv[2]
-speed_url = sys.argv[3]
-items = [arg.split(":", 1) for arg in sys.argv[4:]]
+mode, ping_url, speed_url, routing_file, balancer_tag, tmp_log = sys.argv[1:7]
+items = [arg.rsplit(":", 1) for arg in sys.argv[7:]]
 
-# Ждём готовности первого локального SOCKS5-порта без вызова getaddrinfo/idna
 first_port = int(items[0][1])
 ready = False
 for _ in range(40):
@@ -104,47 +94,32 @@ for _ in range(40):
 
 if not ready:
     print("Ошибка: временный Xray не открыл тестовый порт.", flush=True)
+    if os.path.exists(tmp_log):
+        txt = open(tmp_log, encoding="utf-8", errors="ignore").read().strip()
+        if txt: print(txt, flush=True)
     sys.exit(1)
 
 def test_ping(tag, port):
-    # Два запроса подряд: первый прогревает TLS-сессию, второй замеряет чистый RTT
-    cmd = [
-        "curl", "-k", "-s", "-I", "-L", "-o", "/dev/null",
-        "-x", f"socks5h://127.0.0.1:{port}",
-        "--connect-timeout", "2", "-m", "4",
-        "-w", "%{http_code}|%{time_starttransfer}\n",
-        ping_url, ping_url
-    ]
+    cmd = ["curl", "-k", "-s", "-I", "-L", "-o", "/dev/null", "-x", f"socks5h://127.0.0.1:{port}", "--connect-timeout", "2", "-m", "4", "-w", "%{http_code}|%{time_starttransfer}\n", ping_url, ping_url]
     try:
         p = subprocess.run(cmd, capture_output=True, text=True, timeout=4.5)
         lines = [l.strip() for l in p.stdout.strip().splitlines() if "|" in l]
         if lines:
             code, sec = lines[-1].split("|", 1)
-            if code in ("204", "200", "301"):
-                return f"{float(sec) * 1000:.1f} мс"
-            return f"ошибка ({code})"
+            return f"{float(sec) * 1000:.1f} мс" if code in ("204", "200", "301") else f"ошибка ({code})"
         return "ошибка (000)"
     except Exception:
         return "ошибка (таймаут)"
 
 def test_speed(tag, port):
-    # 2.5 МБ с жёстким лимитом 4 сек: выход по --max-time (код 28) тоже даёт точную среднюю скорость
-    cmd = [
-        "curl", "-k", "-s", "-L", "-o", "/dev/null",
-        "--range", "0-2621439",
-        "-x", f"socks5h://127.0.0.1:{port}",
-        "--connect-timeout", "2", "-m", "4",
-        "-w", "%{http_code}|%{speed_download}",
-        speed_url
-    ]
+    cmd = ["curl", "-k", "-s", "-L", "-o", "/dev/null", "--range", "0-2621439", "-x", f"socks5h://127.0.0.1:{port}", "--connect-timeout", "2", "-m", "4", "-w", "%{http_code}|%{speed_download}", speed_url]
     try:
         p = subprocess.run(cmd, capture_output=True, text=True, timeout=4.5)
         if p.returncode in (0, 28) and "|" in p.stdout:
             code, spd = p.stdout.strip().split("|", 1)
             spd_val = float(spd or 0)
             if code in ("206", "200") and spd_val > 0:
-                mbps = (spd_val * 8) / 1_000_000
-                return f"{mbps:.1f} Мбит/с"
+                return f"{(spd_val * 8) / 1_000_000:.1f} Мбит/с"
             return f"ошибка (HTTP {code})"
         return "ошибка (таймаут)"
     except Exception:
@@ -154,13 +129,10 @@ if mode == "ping":
     print("=== Замер реального отклика через VPN (generate_204) ===")
     fn, workers = test_ping, min(4, len(items))
 else:
-    print("=== Замер скорости скачивания (Hetzner DE) ===")
-    fn, workers = test_speed, min(2, len(items))
+    print("=== Замер скорости скачивания (Hetzner DE, последовательно) ===")
+    fn, workers = test_speed, 1
 
-sem = threading.Semaphore(workers)
-lock = threading.Lock()
-results = {}
-
+sem, lock, results = threading.Semaphore(workers), threading.Lock(), {}
 def worker(tag, port):
     with sem:
         res = fn(tag, port)
@@ -169,97 +141,93 @@ def worker(tag, port):
             print(f"{tag:<15} : {res}", flush=True)
 
 threads = [threading.Thread(target=worker, args=(t, p)) for t, p in items]
-for th in threads:
-    th.start()
-for th in threads:
-    th.join()
+for th in threads: th.start()
+for th in threads: th.join()
 
-metrics_file = "/tmp/xserver_metrics.json"
-try:
-    data = json.load(open(metrics_file)) if os.path.exists(metrics_file) else {}
-except Exception:
-    data = {}
+metrics_file, lock_file = "/tmp/xserver_metrics.json", "/tmp/xserver_metrics.lock"
+now_ts = int(time.time())
+hist_key, ts_key, unit = f"{mode}_hist", f"{mode}_ts", ("мс" if mode == "ping" else "Мбит/с")
 
-hist_key = f"{mode}_hist"
-unit = "мс" if mode == "ping" else "Мбит/с"
+with open(lock_file, "w") as lf:
+    fcntl.flock(lf, fcntl.LOCK_EX)
+    try:
+        data = json.load(open(metrics_file, encoding="utf-8")) if os.path.exists(metrics_file) else {}
+    except Exception:
+        data = {}
 
-for tag, res in results.items():
-    entry = data.setdefault(tag, {})
-    hist = entry.get(hist_key, [])
-    if "ошибка" not in res and unit in res:
-        try:
-            val = float(res.split()[0])
-            hist.append(val)
-            hist = hist[-3:]
-            entry[hist_key] = hist
-            avg_val = sum(hist) / len(hist)
-            entry[mode] = f"{avg_val:.1f} {unit}"
-            if mode == "speed":
-                if avg_val < 6.0:
-                    entry["slow_streak"] = entry.get("slow_streak", 0) + 1
-                    entry["ok_streak"] = 0
-                elif avg_val >= 7.5:
-                    entry["ok_streak"] = entry.get("ok_streak", 0) + 1
-                    entry["slow_streak"] = 0
-                else:
-                    entry["slow_streak"] = 0
-                    entry["ok_streak"] = 0
-        except Exception:
-            entry[mode] = res
-    else:
-        if mode == "speed":
-            entry["slow_streak"] = entry.get("slow_streak", 0) + 1
-            entry["ok_streak"] = 0
-        if not hist or (mode == "speed" and entry.get("slow_streak", 0) >= 2):
-            entry[mode] = res
-            entry[hist_key] = []
-
-with open(metrics_file, "w") as f:
-    json.dump(data, f, ensure_ascii=False)
-
-# Если выполнялся замер скорости — обновляем costs с гистерезисом (защита от дребезга)
-if mode == "speed":
-    routing_file = "/opt/etc/xray/configs/05_routing.json"
-    if os.path.exists(routing_file) and os.environ.get("SKIP_COSTS") != "1":
-        try:
-            with open(routing_file, "r", encoding="utf-8") as f:
-                robj = json.load(f)
-
-            balancers = robj.get("routing", {}).get("balancers", [])
-            if balancers and balancers[0].get("strategy", {}).get("type") == "leastLoad":
-                settings = balancers[0]["strategy"].setdefault("settings", {})
-                old_costs = settings.get("costs", [])
-                currently_penalized = {c.get("match", "").strip("^$") for c in old_costs}
-
-                new_costs = []
-                for tag in results.keys():
-                    entry = data.get(tag, {})
-                    was_pen = tag in currently_penalized
-                    should_pen = was_pen
-                    if was_pen:
-                        if entry.get("ok_streak", 0) >= 2:
-                            should_pen = False
+    for tag, res in results.items():
+        entry = data.setdefault(tag, {})
+        entry[ts_key] = now_ts
+        hist = entry.get(hist_key, [])
+        if "ошибка" not in res and unit in res:
+            try:
+                val = float(res.split()[0])
+                hist = (hist + [val])[-3:]
+                entry[hist_key] = hist
+                avg_val = sum(hist) / len(hist)
+                entry[mode] = f"{avg_val:.1f} {unit}"
+                if mode == "speed":
+                    if avg_val < 6.0:
+                        entry["slow_streak"], entry["ok_streak"] = entry.get("slow_streak", 0) + 1, 0
+                    elif avg_val >= 7.5:
+                        entry["ok_streak"], entry["slow_streak"] = entry.get("ok_streak", 0) + 1, 0
                     else:
-                        if entry.get("slow_streak", 0) >= 2:
-                            should_pen = True
-                    if should_pen:
-                        new_costs.append({
-                            "regexp": True,
-                            "match": f"^{tag}$",
-                            "value": 150
-                        })
+                        entry["slow_streak"] = entry["ok_streak"] = 0
+            except Exception:
+                entry[mode] = res
+        else:
+            if mode == "speed":
+                entry["slow_streak"], entry["ok_streak"] = entry.get("slow_streak", 0) + 1, 0
+            if not hist or mode == "ping" or (mode == "speed" and entry.get("slow_streak", 0) >= 2):
+                entry[mode], entry[hist_key] = res, []
 
-                if old_costs != new_costs:
-                    settings["costs"] = new_costs
-                    with open(routing_file, "w", encoding="utf-8") as f:
-                        json.dump(robj, f, indent=2, ensure_ascii=False)
-                    penalized = ", ".join(c["match"] for c in new_costs) or "нет"
-                    print(f"\n[Авто-балансировка] Штраф (+150 мс) обновлен для: {penalized}", flush=True)
-                    sys.exit(10)
-                else:
-                    print("\n[Авто-балансировка] Штрафы costs актуальны (гистерезис), рестарт не требуется.", flush=True)
-        except Exception as e:
-            print(f"\n[Авто-балансировка] Ошибка обновления costs: {e}", flush=True)
+    tmp_m = f"{metrics_file}.tmp.{os.getpid()}"
+    with open(tmp_m, "w", encoding="utf-8") as mf:
+        json.dump(data, mf, ensure_ascii=False)
+        mf.flush()
+        os.fsync(mf.fileno())
+    os.replace(tmp_m, metrics_file)
+    fcntl.flock(lf, fcntl.LOCK_UN)
+
+if mode == "speed" and os.path.exists(routing_file) and os.environ.get("SKIP_COSTS") != "1":
+    try:
+        raw_r = open(routing_file, "r", encoding="utf-8").read()
+        robj = json.loads(re.sub(r'(^|[^:\\])//.*', r'\1', raw_r))
+        balancers = robj.get("routing", {}).get("balancers", [])
+        target_b = next((b for b in balancers if b.get("tag") == balancer_tag), balancers[0] if balancers else None)
+
+        if target_b and target_b.get("strategy", {}).get("type") == "leastLoad":
+            settings = target_b["strategy"].setdefault("settings", {})
+            old_costs = settings.get("costs", [])
+            tested_patterns = {f"^{re.escape(t)}$" for t in results.keys()}
+            currently_penalized = {re.sub(r'^\^|\$$', '', c.get("match", "")).replace("\\", "") for c in old_costs}
+
+            preserved_costs = [c for c in old_costs if c.get("match") not in tested_patterns]
+            generated_costs = []
+
+            for tag in results.keys():
+                entry = data.get(tag, {})
+                was_pen = tag in currently_penalized
+                should_pen = (entry.get("ok_streak", 0) < 2) if was_pen else (entry.get("slow_streak", 0) >= 2)
+                if should_pen:
+                    generated_costs.append({"regexp": True, "match": f"^{re.escape(tag)}$", "value": 150})
+
+            new_costs = preserved_costs + generated_costs
+            if old_costs != new_costs:
+                settings["costs"] = new_costs
+                tmp_r = f"{routing_file}.tmp.{os.getpid()}"
+                with open(tmp_r, "w", encoding="utf-8") as f:
+                    json.dump(robj, f, indent=2, ensure_ascii=False)
+                    f.flush()
+                    os.fsync(f.fileno())
+                os.replace(tmp_r, routing_file)
+                penalized = ", ".join(re.sub(r'^\^|\$$', '', c["match"]).replace("\\", "") for c in generated_costs) or "нет"
+                print(f"\n[Авто-балансировка] Штраф (множитель ×150) обновлен для: {penalized}", flush=True)
+                sys.exit(10)
+            else:
+                print("\n[Авто-балансировка] Штрафы costs актуальны (гистерезис), рестарт не требуется.", flush=True)
+    except Exception as e:
+        print(f"\n[Авто-балансировка] Ошибка обновления costs: {e}", flush=True)
 PYEOF
 
   PY_RC=$?
@@ -270,8 +238,9 @@ PYEOF
     echo "Применение новых штрафов в Xray..."
     xkeen -restart >/dev/null 2>&1
     echo "XKeen перезапущен."
+    exit 0
   fi
-  exit 0
+  exit "$PY_RC"
 fi
 
 if [ "$1" = "auto" ]; then
