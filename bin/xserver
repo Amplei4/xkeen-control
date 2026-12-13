@@ -69,31 +69,41 @@ PYCONF
 )
   [ -z "$PAIRS" ] && echo "Список серверов для теста пуст." && exit 1
 
-  XRAY_LOCATION_ASSET=/opt/etc/xray/dat xray run -c "$CONF" -c "$TMP_CONF" >"$TMP_LOG" 2>&1 &
+  GOGC=20 GOMEMLIMIT=40MiB XRAY_LOCATION_ASSET=/opt/etc/xray/dat xray run -c "$CONF" -c "$TMP_CONF" >"$TMP_LOG" 2>&1 &
   XPID=$!
 
-  /opt/bin/python3 - "$1" "$PING_URL" "$SPEED_URL" "$ROUTING_CONF" "$BALANCER" "$TMP_LOG" $PAIRS << 'PYEOF'
+  /opt/bin/python3 - "$1" "$PING_URL" "$SPEED_URL" "$ROUTING_CONF" "$BALANCER" "$TMP_LOG" "$XPID" $PAIRS << 'PYEOF'
 import sys, os, re, json, time, fcntl, socket, subprocess, threading
 
-mode, ping_url, speed_url, routing_file, balancer_tag, tmp_log = sys.argv[1:7]
-items = [arg.rsplit(":", 1) for arg in sys.argv[7:]]
+mode, ping_url, speed_url, routing_file, balancer_tag, tmp_log, xpid_str = sys.argv[1:8]
+xpid = int(xpid_str)
+items = [arg.rsplit(":", 1) for arg in sys.argv[8:]]
 
-first_port = int(items[0][1])
+ports = [int(p) for _, p in items]
 ready = False
 for _ in range(40):
-    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    s.settimeout(0.1)
     try:
-        s.connect(("127.0.0.1", first_port))
-        s.close()
+        os.kill(xpid, 0)
+    except OSError:
+        break
+    all_ok = True
+    for pt in ports:
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        s.settimeout(0.08)
+        try:
+            s.connect(("127.0.0.1", pt))
+            s.close()
+        except OSError:
+            s.close()
+            all_ok = False
+            break
+    if all_ok:
         ready = True
         break
-    except OSError:
-        s.close()
-        time.sleep(0.1)
+    time.sleep(0.1)
 
 if not ready:
-    print("Ошибка: временный Xray не открыл тестовый порт.", flush=True)
+    print("Ошибка: временный Xray не запустился или не открыл тестовые порты.", flush=True)
     if os.path.exists(tmp_log):
         txt = open(tmp_log, encoding="utf-8", errors="ignore").read().strip()
         if txt: print(txt, flush=True)
@@ -138,11 +148,24 @@ def worker(tag, port):
         res = fn(tag, port)
         with lock:
             results[tag] = res
-            print(f"{tag:<15} : {res}", flush=True)
+            if mode != "ping":
+                print(f"{tag:<15} : {res}", flush=True)
 
 threads = [threading.Thread(target=worker, args=(t, p)) for t, p in items]
 for th in threads: th.start()
 for th in threads: th.join()
+
+if mode == "ping":
+    def _ping_sort(kv):
+        r = kv[1]
+        if "мс" in r and "ошибка" not in r:
+            try:
+                return (0, float(r.split()[0]), kv[0])
+            except Exception:
+                pass
+        return (1, 999999.0, kv[0])
+    for t, r in sorted(results.items(), key=_ping_sort):
+        print(f"{t:<15} : {r}", flush=True)
 
 metrics_file, lock_file = "/tmp/xserver_metrics.json", "/tmp/xserver_metrics.lock"
 now_ts = int(time.time())
@@ -286,12 +309,26 @@ if [ -n "$TARGET" ]; then
   exit 0
 fi
 
-BI_OUT=$(xray api bi --server="$API" "$BALANCER" 2>/dev/null)
-STATS_OUT=$(xray api statsquery --server="$API" -pattern "outbound>>>" 2>/dev/null)
+TMP_BI="/tmp/xserver_bi_$$"
+TMP_ST="/tmp/xserver_st_$$"
+xray api bi --server="$API" "$BALANCER" >"$TMP_BI" 2>/dev/null &
+P1=$!
+xray api statsquery --server="$API" -pattern "outbound>>>" >"$TMP_ST" 2>/dev/null &
+P2=$!
+wait "$P1" "$P2" 2>/dev/null
+BI_OUT=$(cat "$TMP_BI" 2>/dev/null)
+STATS_OUT=$(cat "$TMP_ST" 2>/dev/null)
+rm -f "$TMP_BI" "$TMP_ST"
 
 OVERRIDE=$(echo "$BI_OUT" | awk '
   /- Selecting Override:/ { f=1; next }
-  f && /^[[:space:]]*1/ { sub(/^[[:space:]]*1[[:space:]]*/, "", $0); gsub(/[[:space:]]+$/, "", $0); print $0; exit }
+  f && /^[[:space:]]*[0-9]+/ {
+    idx = $1
+    sub(/^[[:space:]]*[0-9]+[[:space:]]*/, "", $0)
+    gsub(/[[:space:]]+$/, "", $0)
+    if (idx != "1" || $0 != "") print $0
+    exit
+  }
 ')
 
 SELECTED=$(echo "$BI_OUT" | awk '
