@@ -343,6 +343,9 @@ PYEOF
   echo "XKeen перезапускается..."
   exit 0
 fi
+  echo "XKeen перезапускается..."
+  exit 0
+fi
 
 TARGET=""
 if [ "$1" = "set" ] && [ -n "$2" ]; then
