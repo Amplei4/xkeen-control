@@ -1,6 +1,11 @@
 #!/bin/sh
 export PATH="/opt/bin:/opt/sbin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
+exec </dev/null >/tmp/xrestart.log 2>&1
 sleep 1
-xkeen -stop >/tmp/xrestart.log 2>&1
+xkeen -stop
 sleep 2
-xkeen -start >>/tmp/xrestart.log 2>&1
+if command -v setsid >/dev/null 2>&1; then
+  setsid xkeen -start </dev/null >>/tmp/xrestart.log 2>&1 &
+else
+  nohup xkeen -start </dev/null >>/tmp/xrestart.log 2>&1 &
+fi
