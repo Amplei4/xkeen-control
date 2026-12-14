@@ -448,7 +448,7 @@ def render_page(tab="servers", msg="", cmd_out="", add_new=False, is_err=False):
     <a class="tab {'on' if tab=='logs' else ''}" href="/?tab=logs">Логи</a>
   </div>
   <div class="card">{body}</div>
-</div><script>if(location.search.includes("msg=")&&document.body.innerText.includes("перезапускается")){setTimeout(()=>location.href="/?tab=servers",4500);}</script>
+</div><script>if(location.search.includes("msg=")&&document.body.innerText.includes("перезапускается")){{setTimeout(()=>location.href="/?tab=servers",4500);}}</script>
 </body></html>"""
 
 
