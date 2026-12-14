@@ -171,6 +171,26 @@ def main():
     if not subs:
         print("Список подписок пуст.")
         sys.exit(1)
+    old_outbounds = []
+    if os.path.exists(OUT_FILE):
+        try:
+            old_outbounds = json.load(open(OUT_FILE, encoding="utf-8")).get("outbounds", [])
+        except Exception:
+            old_outbounds = []
+
+    def restore_cached_sub(p_raw):
+        p_clean = p_raw.rstrip("-_")
+        if not p_clean:
+            return 0
+        restored = 0
+        for o in old_outbounds:
+            t = o.get("tag", "")
+            if (t == p_clean or t.startswith(p_clean + "-")) and t not in seen_tags:
+                seen_tags.add(t)
+                new_nodes.append(o)
+                restored += 1
+        return restored
+
     new_nodes, seen_tags, active_prefixes, idx = [], set(), [], 1
     for sub in subs:
         pref, url = sub.get("prefix", "").strip(), sub.get("url", "").strip()
@@ -190,6 +210,11 @@ def main():
                     seen_tags.add(node["tag"])
                     new_nodes.append(node)
                     idx += 1
+            if not found_codes:
+                cnt = restore_cached_sub(pref)
+                if cnt:
+                    print(f"[{pref}] Пустой ответ подписки — сохранено {cnt} старых серверов из кэша.")
+                continue
             sub["available"] = sorted(found_codes)
             if is_new and found_codes:
                 rec = [c for c in found_codes if c in REC_CODES]
@@ -198,7 +223,8 @@ def main():
                     sel_set = set(sub["selected"])
                     new_nodes = [n for n in new_nodes if not n["tag"].startswith(pref.rstrip("-_")) or any(n["tag"].endswith(c) for c in sel_set)]
         except Exception as e:
-            print(f"Ошибка загрузки {url[:40]}...: {e}")
+            cnt = restore_cached_sub(pref)
+            print(f"Ошибка загрузки {url[:40]}...: {e}" + (f" (сохранено {cnt} старых серверов)" if cnt else ""))
 
     bak_map = make_backup([SUBS_JSON, OUT_FILE, ROUTING_FILE])
     atomic_write_json(SUBS_JSON, subs)

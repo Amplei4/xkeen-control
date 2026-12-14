@@ -492,8 +492,10 @@ def handle_request(conn):
         elif act == "auto":
             msg = sh("/opt/bin/xserver auto").strip()
         elif act == "start":
-            sh("xkeen -start")
-            msg = "XKeen запущен"
+            env_st = os.environ.copy()
+            env_st["XKEEN_FOREGROUND"] = "1"
+            subprocess.Popen(["/opt/sbin/xkeen", "-start"], env=env_st, start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
+            msg = "XKeen запускается..."
         elif act == "stop":
             sh("xkeen -stop")
             msg = "XKeen остановлен"
