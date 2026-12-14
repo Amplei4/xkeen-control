@@ -515,7 +515,7 @@ def handle_request(conn):
             loc = f"/?tab={tab}&msg={q_msg}"
             conn.sendall(f"HTTP/1.1 302 Found\r\nLocation: {loc}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".encode("utf-8"))
             return
-        elif act == "update_git":
+        if act == "update_git":
             cmd_out = sh("/opt/bin/xupdate")
             wait_html = f"""<!DOCTYPE html><html lang="ru"><head><meta charset="utf-8"><title>Обновление...</title></head>
             <body style="font-family:system-ui,sans-serif;background:#0f172a;color:#f8fafc;display:flex;align-items:center;justify-content:center;height:100vh;margin:0">
