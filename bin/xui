@@ -383,6 +383,7 @@ def render_page(tab="servers", msg="", cmd_out="", add_new=False, is_err=False):
           <form method="POST" action="/?tab=servers&act=save_pool" style="margin-top:12px;">
           <div class="toolbar">
             <a class="btn green" href="/?act=auto">Автовыбор</a>
+            <a class="btn" style="background:#0891b2;" href="/?act=auto_top" onclick="this.textContent='Подбор ТОП...'">Авто-ТОП 7/3</a>
             <button class="btn" style="background:#0284c7;" type="submit">Сохранить пул</button>
             <a class="btn" href="/?act=ping" onclick="this.textContent='Замер пинга...'">Ping</a>
             <a class="btn" href="/?act=speed" onclick="this.textContent='Замер скорости...'">Speed</a>
