@@ -251,7 +251,7 @@ def main():
     print(f"Записано {len(new_nodes)} серверов + {len(head)} постоянных. Префиксы: {', '.join(active_prefixes)}. Fallback: {fallback_tag}")
     rc = os.system("XRAY_LOCATION_ASSET=/opt/etc/xray/dat xray run -test -confdir /opt/etc/xray/configs >/dev/null 2>&1")
     if rc == 0:
-        os.system("(exec </dev/null >/dev/null 2>&1; if command -v setsid >/dev/null 2>&1; then setsid /bin/sh -c '/opt/bin/xrestart' </dev/null >/dev/null 2>&1 & else nohup /bin/sh -c '/opt/bin/xrestart' </dev/null >/dev/null 2>&1 & fi)")
+        subprocess.Popen(["/opt/bin/xrestart"], start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
     else:
         restore_backup(bak_map)
         print("Ошибка проверки конфигурации Xray! Выполнен автоматический откат из бэкапа.")

@@ -1,11 +1,6 @@
 #!/bin/sh
 export PATH="/opt/bin:/opt/sbin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
+export XKEEN_FOREGROUND=1
 exec </dev/null >/tmp/xrestart.log 2>&1
-sleep 1
-xkeen -stop
-sleep 2
-if command -v setsid >/dev/null 2>&1; then
-  setsid xkeen -start </dev/null >>/tmp/xrestart.log 2>&1 &
-else
-  nohup xkeen -start </dev/null >>/tmp/xrestart.log 2>&1 &
-fi
+
+/opt/sbin/xkeen -restart
