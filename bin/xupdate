@@ -12,7 +12,7 @@ cleanup() {
 
 rollback() {
   echo "Сбой обновления! Откат к предыдущей рабочей версии..."
-  for F in xui xsub xserver xupdate; do
+  for F in xui xsub xserver xupdate xrestart; do
     [ -f "$BAK/$F" ] && cp "$BAK/$F" "/opt/bin/$F" && chmod +x "/opt/bin/$F"
   done
   [ -f "$BAK/S98xui" ] && cp "$BAK/S98xui" /opt/etc/init.d/S98xui && chmod +x /opt/etc/init.d/S98xui
@@ -30,7 +30,7 @@ download_file() {
 }
 
 echo "Скачивание обновлений из Amplei4/xkeen-control..."
-for F in bin/xui bin/xsub bin/xserver bin/xupdate init.d/S98xui netfilter.d/100-mss.sh; do
+for F in bin/xui bin/xsub bin/xserver bin/xupdate bin/xrestart init.d/S98xui netfilter.d/100-mss.sh; do
   NAME=$(basename "$F")
   if ! download_file "$REPO/$F" "$TMP/$NAME" || [ ! -s "$TMP/$NAME" ]; then
     echo "Ошибка загрузки файла: $F"
@@ -42,14 +42,14 @@ done
 /opt/bin/python3 -m py_compile "$TMP/xui" "$TMP/xsub" || { echo "Ошибка синтаксиса Python! Обновление отменено."; cleanup; exit 1; }
 
 # Создаём бэкап текущих файлов перед заменой
-for F in xui xsub xserver xupdate; do
+for F in xui xsub xserver xupdate xrestart; do
   [ -f "/opt/bin/$F" ] && cp "/opt/bin/$F" "$BAK/$F"
 done
 [ -f /opt/etc/init.d/S98xui ] && cp /opt/etc/init.d/S98xui "$BAK/S98xui"
 [ -f /opt/etc/ndm/netfilter.d/100-mss.sh ] && cp /opt/etc/ndm/netfilter.d/100-mss.sh "$BAK/100-mss.sh"
 
 # Атомарно устанавливаем новые файлы через mv
-for F in xui xsub xserver xupdate; do
+for F in xui xsub xserver xupdate xrestart; do
   chmod +x "$TMP/$F"
   mv -f "$TMP/$F" "/opt/bin/$F" || rollback
 done
@@ -71,7 +71,7 @@ echo "Файлы успешно обновлены! Перезапуск веб-
     /opt/etc/init.d/S98xui restart
     sleep 1
     if ! ps | grep -q "[{]xui}"; then
-      for F in xui xsub xserver xupdate; do
+      for F in xui xsub xserver xupdate xrestart; do
         [ -f "'"$BAK"'/$F" ] && cp "'"$BAK"'/$F" "/opt/bin/$F" && chmod +x "/opt/bin/$F"
       done
       [ -f "'"$BAK"'/S98xui" ] && cp "'"$BAK"'/S98xui" /opt/etc/init.d/S98xui && chmod +x /opt/etc/init.d/S98xui

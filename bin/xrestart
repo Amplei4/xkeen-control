@@ -1,0 +1,6 @@
+#!/bin/sh
+export PATH="/opt/bin:/opt/sbin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
+sleep 1
+xkeen -stop >/tmp/xrestart.log 2>&1
+sleep 2
+xkeen -start >>/tmp/xrestart.log 2>&1
