@@ -362,7 +362,6 @@ def render_page(tab="servers", msg="", cmd_out="", add_new=False, is_err=False):
           </summary>
           <form method="POST" action="/?tab=servers&act=save_pool2" style="margin-top:12px;">
           <div class="toolbar">
-            <button class="btn" style="background:#0284c7;" type="submit">Сохранить пул</button>
             <a class="btn" href="/?act=ping2" onclick="this.textContent='Замер пинга...'">Ping ({b2_tag})</a>
             <a class="btn" href="/?act=speed2" onclick="this.textContent='Замер скорости...'">Speed ({b2_tag})</a>
             <a class="btn" style="background:#7c3aed;" href="/?act=check_ai" onclick="this.textContent='Тест AI...'">Тест AI</a>
@@ -375,23 +374,27 @@ def render_page(tab="servers", msg="", cmd_out="", add_new=False, is_err=False):
         fb1_badge = f'<span style="background:#1e3a8a;color:#93c5fd;padding:3px 9px;border-radius:12px;font-size:12px;font-weight:600;">Fallback: {b1_fb or "—"}</span>'
         body = f"""
         {out_box}
+        <form method="POST" action="/?tab=servers&act=save_pools">
+        <div class="toolbar" style="margin-bottom:14px;">
+          <button class="btn" style="background:#0284c7;" type="submit">Сохранить пулы</button>
+          <a class="btn green" href="/?act=auto">Автовыбор</a>
+          <a class="btn" style="background:#0891b2;" href="/?act=auto_top" onclick="this.textContent='Подбор ТОП...'">Авто-ТОП 7/3</a>
+          <a class="btn gray" href="/">Обновить</a>
+        </div>
         <details style="background:#0f172a;border:1px solid #334155;border-radius:10px;padding:12px 14px;">
           <summary style="cursor:pointer;list-style:none;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;user-select:none;">
             <span style="font-size:15px;font-weight:700;color:#e2e8f0;">▸ Пул: <code style="color:#60a5fa;">{b1_tag}</code></span>
             <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">{act1_badge}{fb1_badge}</div>
           </summary>
-          <form method="POST" action="/?tab=servers&act=save_pool" style="margin-top:12px;">
+          <div style="margin-top:12px;">
           <div class="toolbar">
-            <a class="btn green" href="/?act=auto">Автовыбор</a>
-            <a class="btn" style="background:#0891b2;" href="/?act=auto_top" onclick="this.textContent='Подбор ТОП...'">Авто-ТОП 7/3</a>
             <button class="btn" style="background:#0284c7;" type="submit">Сохранить пул</button>
             <a class="btn" href="/?act=ping" onclick="this.textContent='Замер пинга...'">Ping</a>
             <a class="btn" href="/?act=speed" onclick="this.textContent='Замер скорости...'">Speed</a>
             <a class="btn" style="background:#7c3aed;" href="/?act=check_sites" onclick="this.textContent='Тест...'">Тест IG / YT</a>
-            <a class="btn gray" href="/">Обновить</a>
-          </div>
+            </div>
           <div style="overflow-x:auto;"><table><thead><tr><th style="width:32px;"><input type="checkbox" style="width:16px;height:16px;cursor:pointer;" onclick="document.querySelectorAll('.pchk').forEach(c=>c.checked=this.checked)"></th><th>Сервер</th><th>Пинг</th><th>Скорость</th><th>Трафик</th><th>Статус</th><th>Действие</th></tr></thead><tbody>{rows}</tbody></table></div>
-          </form>
+          </div>
         </details>{sec2_html}"""
     elif tab == "subs":
         body = render_subs_tab(out_box, add_new)
@@ -566,7 +569,33 @@ def handle_request(conn):
                     elif k.startswith("c_"):
                         c_map.setdefault(k[2:], []).append(val)
             content = form.get("content", "")
-            if act == "save_pool":
+            if act == "save_pools":
+                if not pool_list:
+                    msg, is_err = "Ошибка: выберите хотя бы один сервер для основного пула!", True
+                else:
+                    robj = json.load(open(ROUTING_FILE, encoding="utf-8"))
+                    bals = robj.get("routing", {}).get("balancers", [])
+                    if bals:
+                        main_b = bals[0]
+                        main_b["selector"] = pool_list
+                        main_b["fallbackTag"] = pool_list[0]
+                        b2_msg = ""
+                        if len(bals) > 1 and pool2_list:
+                            b2_obj = bals[1]
+                            b2_obj["selector"] = pool2_list
+                            b2_obj["fallbackTag"] = get_best_latency_server(pool2_list) or pool2_list[0]
+                            b2_msg = f", {b2_obj.get('tag', 'balancer-2')}: {len(pool2_list)} серв."
+                        if "burstObservatory" in robj:
+                            all_subj = []
+                            for b in bals:
+                                for sel in b.get("selector", []):
+                                    if sel not in all_subj:
+                                        all_subj.append(sel)
+                            robj["burstObservatory"]["subjectSelector"] = all_subj
+                        atomic_write_json(ROUTING_FILE, robj)
+                        subprocess.Popen(["/opt/bin/xrestart"], start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
+                        msg = f"Пулы обновлены ({main_b.get('tag', 'balancer-1')}: {len(pool_list)} серв.{b2_msg}) и Xray перезапущен!"
+            elif act == "save_pool":
                 if not pool_list:
                     msg, is_err = "Ошибка: выберите хотя бы один сервер!", True
                 else:
