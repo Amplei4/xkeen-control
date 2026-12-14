@@ -3,4 +3,16 @@ export PATH="/opt/bin:/opt/sbin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
 export XKEEN_FOREGROUND=1
 exec </dev/null >/tmp/xrestart.log 2>&1
 
-/opt/sbin/xkeen -restart
+/opt/sbin/xkeen -stop
+
+# Ждём до 8 секунд, пока процесс xray полностью завершится в ядре
+i=0
+while [ $i -lt 8 ]; do
+  if ! pidof xray >/dev/null 2>&1 && ! ps | grep -q "[x]ray run"; then
+    break
+  fi
+  sleep 1
+  i=$((i + 1))
+done
+
+/opt/sbin/xkeen -start
