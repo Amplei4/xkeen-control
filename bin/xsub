@@ -221,9 +221,14 @@ def main():
         robj = json.load(open(ROUTING_FILE, encoding="utf-8"))
         bals = robj.get("routing", {}).get("balancers", [])
         if bals:
-            if active_prefixes:
-                bals[0]["selector"] = active_prefixes
-            bals[0]["fallbackTag"] = fallback_tag if fallback_tag in valid_tags else (proxy_tags[0] if proxy_tags else "direct")
+            b0 = bals[0]
+            old_sel0 = b0.get("selector", [])
+            clean_sel0 = [sel for sel in old_sel0 if any(t.startswith(sel) for t in proxy_tags)]
+            if not clean_sel0:
+                clean_sel0 = active_prefixes if active_prefixes else ([proxy_tags[0]] if proxy_tags else [])
+            b0["selector"] = clean_sel0
+            if b0.get("fallbackTag") not in valid_tags:
+                b0["fallbackTag"] = fallback_tag if fallback_tag in valid_tags else (proxy_tags[0] if proxy_tags else "direct")
 
             for b in bals[1:]:
                 clean_sel = [sel for sel in b.get("selector", []) if any(t.startswith(sel) for t in proxy_tags)]
