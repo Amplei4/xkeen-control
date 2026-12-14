@@ -16,7 +16,8 @@ if [ "$1" = "help" ] || [ "$1" = "-h" ] || [ "$1" = "--help" ]; then
   echo "  set <ИМЯ>         Ручное переключение (в т.ч. для имён ping/speed/auto/help)"
   echo "  auto              Возврат к автоматическому выбору (leastLoad)"
   echo "  ping              Быстрый параллельный замер отклика (generate_204)"
-  echo "  speed             Последовательный замер скорости скачивания (Hetzner DE)"
+  echo "  speed             Последовательный замер скорости скачивания (Cloudflare)"
+  echo "  top               Авто-подбор ТОП-7 в vpn-balancer и ТОП-3 в ai-balancer"
   echo "  help              Показать эту справку"
   exit 0
 fi
@@ -36,7 +37,7 @@ except Exception:
 PYTAGS
 )
 
-if [ "$1" = "ping" ] || [ "$1" = "speed" ]; then
+if [ "$1" = "ping" ] || [ "$1" = "speed" ] || [ "$1" = "top" ]; then
   [ -z "$TAGS" ] && echo "Не найдены прокси-серверы в $CONF" && exit 1
 
   TMP_CONF="/tmp/xray_test_$$.json"
@@ -135,7 +136,7 @@ def test_speed(tag, port):
     except Exception:
         return "ошибка (таймаут)"
 
-if mode == "ping":
+if mode in ("ping", "top"):
     print("=== Замер реального отклика через VPN (generate_204) ===")
     fn, workers = test_ping, min(4, len(items))
 else:
@@ -148,14 +149,14 @@ def worker(tag, port):
         res = fn(tag, port)
         with lock:
             results[tag] = res
-            if mode != "ping":
+            if mode not in ("ping", "top"):
                 print(f"{tag:<15} : {res}", flush=True)
 
 threads = [threading.Thread(target=worker, args=(t, p)) for t, p in items]
 for th in threads: th.start()
 for th in threads: th.join()
 
-if mode == "ping":
+if mode in ("ping", "top"):
     def _ping_sort(kv):
         r = kv[1]
         if "мс" in r and "ошибка" not in r:
@@ -169,7 +170,8 @@ if mode == "ping":
 
 metrics_file, lock_file = "/tmp/xserver_metrics.json", "/tmp/xserver_metrics.lock"
 now_ts = int(time.time())
-hist_key, ts_key, unit = f"{mode}_hist", f"{mode}_ts", ("мс" if mode == "ping" else "Мбит/с")
+eff_mode = "ping" if mode in ("ping", "top") else "speed"
+hist_key, ts_key, unit = f"{eff_mode}_hist", f"{eff_mode}_ts", ("мс" if eff_mode == "ping" else "Мбит/с")
 
 with open(lock_file, "w") as lf:
     fcntl.flock(lf, fcntl.LOCK_EX)
@@ -188,10 +190,10 @@ with open(lock_file, "w") as lf:
                 hist = (hist + [val])[-3:]
                 entry[hist_key] = hist
                 avg_val = sum(hist) / len(hist)
-                entry[mode] = f"{avg_val:.1f} {unit}"
+                entry[eff_mode] = f"{avg_val:.1f} {unit}"
                 pass
             except Exception:
-                entry[mode] = res
+                entry[eff_mode] = res
         else:
             if mode == "speed":
                 entry["slow_streak"], entry["ok_streak"] = entry.get("slow_streak", 0) + 1, 0
@@ -205,6 +207,68 @@ with open(lock_file, "w") as lf:
         os.fsync(mf.fileno())
     os.replace(tmp_m, metrics_file)
     fcntl.flock(lf, fcntl.LOCK_UN)
+
+if mode == "top" and os.path.exists(routing_file):
+    try:
+        m_data = json.load(open(metrics_file, "r", encoding="utf-8")) if os.path.exists(metrics_file) else {}
+        scored = []
+        for tag, res in results.items():
+            if "ошибка" in res or "таймаут" in res:
+                continue
+            try:
+                rtt = float(res.split()[0])
+            except Exception:
+                continue
+            sp_hist = m_data.get(tag, {}).get("speed_hist", [])
+            avg_sp = (sum(sp_hist) / len(sp_hist)) if sp_hist else 15.0
+            if sp_hist and avg_sp < 6.0:
+                print(f"  [пропуск] {tag:<16}: низкая ср. скорость ({avg_sp:.1f} Мбит/с)", flush=True)
+                continue
+            score = rtt - (avg_sp * 2.5)
+            scored.append((score, rtt, avg_sp, tag))
+
+        scored.sort(key=lambda x: x[0])
+        if not scored:
+            print("\n[Авто-ТОП] Не найдено рабочих серверов для обновления пулов!", flush=True)
+            sys.exit(1)
+
+        best1 = [x[3] for x in scored[:7]]
+        ai_cand = [x[3] for x in scored if not x[3].startswith(("Amn-", "RedShield"))]
+        best2 = (ai_cand if len(ai_cand) >= 3 else [x[3] for x in scored])[:3]
+
+        raw_r = open(routing_file, "r", encoding="utf-8").read()
+        robj = json.loads(re.sub(r'(^|[^:\\])//.*', r'\1', raw_r))
+        bals = robj.get("routing", {}).get("balancers", [])
+        if bals:
+            bals[0]["selector"] = best1
+            bals[0]["fallbackTag"] = best1[0]
+            if len(bals) > 1 and best2:
+                bals[1]["selector"] = best2
+                bals[1]["fallbackTag"] = best2[0]
+        if "burstObservatory" in robj:
+            subj = []
+            for b in bals:
+                for sel in b.get("selector", []):
+                    if sel not in subj:
+                        subj.append(sel)
+            robj["burstObservatory"]["subjectSelector"] = subj
+
+        tmp_r = f"{routing_file}.tmp.{os.getpid()}"
+        with open(tmp_r, "w", encoding="utf-8") as f:
+            json.dump(robj, f, indent=2, ensure_ascii=False)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_r, routing_file)
+
+        print(f"\n[Авто-ТОП 7/3] Основной пул ({len(best1)}): {', '.join(best1)} (Fallback: {best1[0]})", flush=True)
+        if len(bals) > 1:
+            print(f"[Авто-ТОП 7/3] Второй пул ({len(best2)}): {', '.join(best2)} (Fallback: {best2[0]})", flush=True)
+        sys.exit(10)
+    except SystemExit:
+        raise
+    except Exception as e:
+        print(f"\n[Авто-ТОП] Ошибка обновления пулов: {e}", flush=True)
+        sys.exit(1)
 
 if mode == "speed" and os.path.exists(routing_file) and os.environ.get("SKIP_COSTS") != "1":
     try:

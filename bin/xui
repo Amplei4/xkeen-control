@@ -491,6 +491,9 @@ def handle_request(conn):
             msg = sh(f"/opt/bin/xserver {qs.get('tag', '')}").strip()
         elif act == "auto":
             msg = sh("/opt/bin/xserver auto").strip()
+        elif act == "auto_top":
+            cmd_out = sh("/opt/bin/xserver top")
+            msg = "Авто-подбор ТОП-7 / ТОП-3 выполнен, Xray перезапускается..."
         elif act == "start":
             env_st = os.environ.copy()
             env_st["XKEEN_FOREGROUND"] = "1"
