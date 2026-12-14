@@ -511,8 +511,8 @@ def handle_request(conn):
             subprocess.Popen(["/opt/bin/xrestart"], start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
             msg = "XKeen перезапущен"
         if method == "GET" and act in ("select", "auto", "auto_top", "start", "stop", "restart") and not cmd_out:
-            from urllib.parse import quote
-            loc = f"/?tab={tab}&msg={quote(msg)}"
+            q_msg = "".join(c if c.isalnum() or c in "-_.~" else "".join(f"%{b:02X}" for b in c.encode("utf-8")) for c in msg)
+            loc = f"/?tab={tab}&msg={q_msg}"
             conn.sendall(f"HTTP/1.1 302 Found\r\nLocation: {loc}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".encode("utf-8"))
             return
         elif act == "update_git":
