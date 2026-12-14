@@ -334,15 +334,13 @@ PYEOF
   trap - EXIT INT TERM
 
   if [ "$PY_RC" -eq 10 ]; then
-  echo "Применение новых параметров в Xray..."
-  if command -v setsid >/dev/null 2>&1; then
-    setsid /opt/bin/xrestart </dev/null >/dev/null 2>&1 &
-  else
-    nohup /opt/bin/xrestart </dev/null >/dev/null 2>&1 &
+    echo "Применение новых параметров в Xray..."
+    if [ "$NO_RESTART" != "1" ]; then
+      /opt/bin/python3 -c 'import subprocess; subprocess.Popen(["/opt/bin/xrestart"], start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)'
+    fi
+    echo "XKeen перезапускается..."
+    exit 0
   fi
-  echo "XKeen перезапускается..."
-  exit 0
-fi
   echo "XKeen перезапускается..."
   exit 0
 fi

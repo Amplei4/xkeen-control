@@ -496,7 +496,8 @@ def handle_request(conn):
         elif act == "auto":
             msg = sh("/opt/bin/xserver auto").strip()
         elif act == "auto_top":
-            cmd_out = sh("/opt/bin/xserver top")
+            cmd_out = sh("NO_RESTART=1 /opt/bin/xserver top")
+            subprocess.Popen(["/opt/bin/xrestart"], start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
             msg = "Авто-подбор ТОП-7 / ТОП-3 выполнен, Xray перезапускается..."
         elif act == "start":
             env_st = os.environ.copy()
