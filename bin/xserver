@@ -280,10 +280,10 @@ if mode == "speed" and os.path.exists(routing_file) and os.environ.get("SKIP_COS
         if target_b and target_b.get("strategy", {}).get("type") == "leastLoad":
             settings = target_b["strategy"].setdefault("settings", {})
             old_costs = settings.get("costs", [])
-            tested_patterns = {f"^{re.escape(t)}$" for t in results.keys()}
+            tested_tags = set(results.keys())
             currently_penalized = {re.sub(r'^\^|\$$', '', c.get("match", "")).replace("\\", "") for c in old_costs}
 
-            preserved_costs = [c for c in old_costs if c.get("match") not in tested_patterns]
+            preserved_costs = [c for c in old_costs if re.sub(r"^\^|\$$", "", c.get("match", "")).replace("\\", "") not in tested_tags]
             generated_costs = []
 
             ok_speeds = []
