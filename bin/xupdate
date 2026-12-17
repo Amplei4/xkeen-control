@@ -39,7 +39,7 @@ for F in bin/xui bin/xsub bin/xserver bin/xupdate bin/xrestart init.d/S98xui net
   fi
 done
 
-/opt/bin/python3 -m py_compile "$TMP/xui" "$TMP/xsub" || { echo "Ошибка синтаксиса Python! Обновление отменено."; cleanup; exit 1; }
+/opt/bin/python3 -c "import ast,sys;ast.parse(open(sys.argv[1],encoding=x27utf-8x27).read())" "$TMP/xui" "$TMP/xsub" || { echo "Ошибка синтаксиса Python! Обновление отменено."; cleanup; exit 1; }
 
 # Создаём бэкап текущих файлов перед заменой
 for F in xui xsub xserver xupdate xrestart; do
