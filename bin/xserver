@@ -5,36 +5,7 @@ CONF="/opt/etc/xray/configs/04_outbounds.json"
 ROUTING_CONF="/opt/etc/xray/configs/05_routing.json"
 API="127.0.0.1:10085"
 BALANCER="vpn-balancer"
-PING_URL=$(/opt/bin/python3 -c '
-import json, os
-p_file, r_file = "/opt/etc/xray/configs/ping_urls.json", "/opt/etc/xray/configs/05_routing.json"
-url = ""
-if os.path.exists(p_file):
-    try: url = json.load(open(p_file, encoding="utf-8")).get("active", "").strip()
-    except Exception: pass
-if not url and os.path.exists(r_file):
-    try: url = json.load(open(r_file, encoding="utf-8")).get("burstObservatory", {}).get("pingConfig", {}).get("destination", "").strip()
-    except Exception: pass
-print(url or "https://cp.cloudflare.com/generate_204")
-' 2>/dev/null)
-import json, os
-p_file = "/opt/etc/xray/configs/ping_urls.json"
-r_file = "/opt/etc/xray/configs/05_routing.json"
-url = ""
-if os.path.exists(p_file):
-    try:
-        d = json.load(open(p_file, encoding="utf-8"))
-        url = d.get("active", "").strip()
-    except Exception:
-        pass
-if not url and os.path.exists(r_file):
-    try:
-        r = json.load(open(r_file, encoding="utf-8"))
-        url = r.get("burstObservatory", {}).get("pingConfig", {}).get("destination", "").strip()
-    except Exception:
-        pass
-print(url or ("https://" + "cp.cloudflare." + "com/generate_204"))
-' 2>/dev/null)
+PING_URL=$(/opt/bin/python3 -c 'import json,os; p="/opt/etc/xray/configs/ping_urls.json"; r="/opt/etc/xray/configs/05_routing.json"; u=json.load(open(p)).get("active","") if os.path.exists(p) else ""; u=u or (json.load(open(r)).get("burstObservatory",{}).get("pingConfig",{}).get("destination","") if os.path.exists(r) else ""); print(u.strip() or ("https://"+"cp.cloudflare."+"com/generate_204"))' 2>/dev/null)
 SPEED_URL="https://speed.cloudflare.com/__down?bytes=2621440"
 
 if [ "$1" = "help" ] || [ "$1" = "-h" ] || [ "$1" = "--help" ]; then
