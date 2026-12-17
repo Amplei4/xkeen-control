@@ -227,6 +227,77 @@ def rollback_latest_backup(path):
         return True
     return False
 
+PING_URLS_FILE = "/opt/etc/xray/configs/ping_urls.json"
+
+def get_ping_cfg():
+    cf = "https://" + "cp.cloudflare." + "com/generate_204"
+    gs = "http://" + "connectivitycheck.gstatic." + "com/generate_204"
+    default_list = [cf, gs]
+    cur_dest = ""
+    if os.path.exists(ROUTING_FILE):
+        try:
+            robj = json.load(open(ROUTING_FILE, encoding="utf-8"))
+            cur_dest = robj.get("burstObservatory", {}).get("pingConfig", {}).get("destination", "").strip()
+        except Exception:
+            pass
+    if os.path.exists(PING_URLS_FILE):
+        try:
+            d = json.load(open(PING_URLS_FILE, encoding="utf-8"))
+            urls = [u.strip() for u in d.get("urls", []) if u.strip()]
+            act = d.get("active", "").strip()
+            if not urls:
+                urls = list(default_list)
+            if cur_dest and cur_dest not in urls:
+                urls.append(cur_dest)
+            if not act or act not in urls:
+                act = cur_dest if cur_dest in urls else urls[0]
+            return {"active": act, "urls": urls}
+        except Exception:
+            pass
+    if cur_dest and cur_dest not in default_list:
+        default_list.append(cur_dest)
+    act = cur_dest if cur_dest in default_list else default_list[0]
+    cfg = {"active": act, "urls": default_list}
+    atomic_write_json(PING_URLS_FILE, cfg)
+    return cfg
+
+def apply_active_ping_url(new_url):
+    cfg = get_ping_cfg()
+    if new_url not in cfg["urls"]:
+        cfg["urls"].append(new_url)
+    changed = (cfg["active"] != new_url)
+    cfg["active"] = new_url
+    atomic_write_json(PING_URLS_FILE, cfg)
+    if os.path.exists(ROUTING_FILE):
+        try:
+            robj = json.load(open(ROUTING_FILE, encoding="utf-8"))
+            bo = robj.setdefault("burstObservatory", {})
+            pc = bo.setdefault("pingConfig", {})
+            if pc.get("destination") != new_url:
+                pc["destination"] = new_url
+                atomic_write_json(ROUTING_FILE, robj)
+                changed = True
+        except Exception:
+            pass
+    if changed and os.path.exists("/tmp/xserver_metrics.json"):
+        try:
+            os.remove("/tmp/xserver_metrics.json")
+        except Exception:
+            pass
+    return changed
+
+def render_ping_selector():
+    pcfg = get_ping_cfg()
+    opts = ""
+    for u in pcfg["urls"]:
+        sel = "selected" if u == pcfg["active"] else ""
+        label = u.replace("https://", "").replace("http://", "")
+        opts += f'<option value="{esc(u)}" {sel}>{esc(label)}</option>'
+    return f"""<div style="display:inline-flex;align-items:center;gap:6px;margin-left:auto;background:#0f172a;padding:4px 8px;border-radius:8px;border:1px solid #334155;">
+      <span style="font-size:12px;color:#94a3b8;">Ping URL:</span>
+      <select onchange="location.href='/?act=set_ping_url&url='+encodeURIComponent(this.value)" style="background:#1e293b;color:#f8fafc;border:1px solid #475569;border-radius:6px;padding:4px 8px;font-size:12px;max-width:240px;cursor:pointer;">{opts}</select>
+    </div>"""
+
 def test_xray_config():
     res = sh(f"XRAY_LOCATION_ASSET=/opt/etc/xray/dat xray run -test -confdir {CONF_DIR}")
     for line in res.splitlines():
@@ -300,6 +371,39 @@ def render_subs_tab(out_box, add_new=False):
     }
     </script>'''
     return h
+
+def render_ping_urls_card():
+    pcfg = get_ping_cfg()
+    rows = ""
+    for idx, u in enumerate(pcfg["urls"]):
+        is_act = (u == pcfg["active"])
+        badge = '<span class="badge auto">Активный</span>' if is_act else f'<a class="btn" style="padding:4px 8px;font-size:12px;" href="/?tab=subs&act=set_ping_url&url={urllib.parse.quote(u, safe="")}">Выбрать</a>'
+        del_btn = f'<a class="btn red" style="padding:4px 8px;font-size:12px;" href="/?tab=subs&act=del_ping_url&idx={idx}" onclick="return confirm(\'Удалить этот URL?\')">Удалить</a>' if len(pcfg["urls"]) > 1 else '<span style="color:#64748b;font-size:12px;">Базовый</span>'
+        rows += f"""<tr>
+          <td style="width:110px;">{badge}</td>
+          <td>
+            <form method="POST" action="/?tab=subs&act=edit_ping_url" style="display:flex;gap:6px;align-items:center;margin:0;">
+              <input type="hidden" name="idx" value="{idx}">
+              <input type="text" name="url" value="{esc(u)}" style="flex:1;background:#0f172a;color:#f8fafc;border:1px solid #334155;border-radius:6px;padding:6px 10px;font-size:13px;" required>
+              <button class="btn" style="padding:6px 10px;font-size:12px;background:#334155;" type="submit">Изменить</button>
+            </form>
+          </td>
+          <td style="width:90px;text-align:right;">{del_btn}</td>
+        </tr>"""
+    return f"""<div class="card">
+      <h3 style="margin-top:0;margin-bottom:8px;">Серверы проверки отклика (Ping / Observatory)</h3>
+      <p style="font-size:13px;color:#94a3b8;margin-top:0;margin-bottom:12px;">Активный URL используется и для кнопки замера Ping, и для обсерватории Xray (<code>burstObservatory</code>).</p>
+      <div style="overflow-x:auto;">
+        <table>
+          <thead><tr><th>Статус</th><th>URL для проверки (generate_204)</th><th style="text-align:right;">Действие</th></tr></thead>
+          <tbody>{rows}</tbody>
+        </table>
+      </div>
+      <form method="POST" action="/?tab=subs&act=add_ping_url" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;">
+        <input type="text" name="url" placeholder="https://cp.cloudflare.com/generate_204" style="flex:1;min-width:240px;background:#0f172a;color:#f8fafc;border:1px solid #334155;border-radius:8px;padding:8px 12px;font-size:13px;" required>
+        <button class="btn green" type="submit">+ Добавить URL</button>
+      </form>
+    </div>"""
 
 def render_page(tab="servers", msg="", cmd_out="", add_new=False, is_err=False):
     raw = sh("/opt/bin/xserver")
@@ -380,7 +484,9 @@ def render_page(tab="servers", msg="", cmd_out="", add_new=False, is_err=False):
           <a class="btn green" href="/?act=auto">Автовыбор</a>
           <a class="btn" style="background:#0891b2;" href="/?act=auto_top" onclick="this.textContent='Подбор ТОП...'">Авто-ТОП 7/3</a>
           <a class="btn gray" href="/">Обновить</a>
-        </div>
+        
+        {render_ping_selector()}
+      </div>
         <details style="background:#0f172a;border:1px solid #334155;border-radius:10px;padding:12px 14px;">
           <summary style="cursor:pointer;list-style:none;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;user-select:none;">
             <span style="font-size:15px;font-weight:700;color:#e2e8f0;">▸ Пул: <code style="color:#60a5fa;">{b1_tag}</code></span>
@@ -397,7 +503,7 @@ def render_page(tab="servers", msg="", cmd_out="", add_new=False, is_err=False):
           </div>
         </details>{sec2_html}"""
     elif tab == "subs":
-        body = render_subs_tab(out_box, add_new)
+        body = render_subs_tab(out_box, add_new) + render_ping_urls_card()
     elif tab == "static":
         txt = open(STATIC_FILE).read() if os.path.exists(STATIC_FILE) else ""
         body = f'<form method="POST" action="/?tab=static&act=save_static"><textarea name="content">{esc(txt)}</textarea><div class="toolbar" style="margin-top:10px;"><button class="btn green" type="submit">Сохранить и применить</button></div></form>'
@@ -552,6 +658,31 @@ def handle_request(conn):
             t1.start(); t2.start(); t3.start(); t4.start(); t1.join(); t2.join(); t3.join(); t4.join()
             b2_name, _, _, _ = get_second_balancer_info()
             cmd_out = f"Проверка AI ({b2_name or 'balancer-2'}):\nChatGPT : {ai_res.get('ChatGPT', '—')}\nGemini  : {ai_res.get('Gemini', '—')}\nClaude  : {ai_res.get('Claude', '—')}\nCopilot : {ai_res.get('Copilot', '—')}"
+        elif act == "set_ping_url":
+            new_u = qs.get("url", "").strip()
+            if new_u.startswith(("http://", "https://")):
+                if apply_active_ping_url(new_u):
+                    subprocess.Popen(["/opt/bin/xrestart"], start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
+                    msg = f"Сервер пинга изменён на {new_u}, Xray перезапущен!"
+                else:
+                    msg = f"Активен сервер пинга: {new_u}"
+            else:
+                msg, is_err = "Ошибка: некорректный URL (нужен http:// или https://)", True
+        elif act == "del_ping_url":
+            pcfg = get_ping_cfg()
+            try:
+                idx = int(qs.get("idx", "-1"))
+                if 0 <= idx < len(pcfg["urls"]) and len(pcfg["urls"]) > 1:
+                    removed = pcfg["urls"].pop(idx)
+                    atomic_write_json(PING_URLS_FILE, pcfg)
+                    if removed == pcfg["active"]:
+                        apply_active_ping_url(pcfg["urls"][0])
+                        subprocess.Popen(["/opt/bin/xrestart"], start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
+                    msg = f"URL удалён: {removed}"
+                else:
+                    msg, is_err = "Нельзя удалить последний оставшийся URL!", True
+            except Exception as e:
+                msg, is_err = f"Ошибка удаления: {e}", True
         elif act == "check_sites":
             site_res = {}
             def chk(name, url):
@@ -645,6 +776,40 @@ def handle_request(conn):
                         msg = f"Пул {b2_obj.get('tag', 'balancer-2')} обновлен ({len(pool2_list)} серв., авто-fallback: {auto_fb}) и Xray перезапущен!"
                     else:
                         msg, is_err = "Ошибка: второй балансировщик не найден в 05_routing.json!", True
+            elif act == "add_ping_url":
+                form_p = urllib.parse.parse_qs(body)
+                new_u = form_p.get("url", [""])[0].strip()
+                if new_u.startswith(("http://", "https://")):
+                    pcfg = get_ping_cfg()
+                    if new_u not in pcfg["urls"]:
+                        pcfg["urls"].append(new_u)
+                        atomic_write_json(PING_URLS_FILE, pcfg)
+                        msg = f"Сервер пинга добавлен: {new_u}"
+                    else:
+                        msg = "Этот URL уже есть в списке."
+                else:
+                    msg, is_err = "Ошибка: URL должен начинаться с http:// или https://", True
+            elif act == "edit_ping_url":
+                form_p = urllib.parse.parse_qs(body)
+                new_u = form_p.get("url", [""])[0].strip()
+                try:
+                    idx = int(form_p.get("idx", ["-1"])[0])
+                    pcfg = get_ping_cfg()
+                    if 0 <= idx < len(pcfg["urls"]) and new_u.startswith(("http://", "https://")):
+                        old_u = pcfg["urls"][idx]
+                        pcfg["urls"][idx] = new_u
+                        if pcfg["active"] == old_u:
+                            pcfg["active"] = new_u
+                            atomic_write_json(PING_URLS_FILE, pcfg)
+                            apply_active_ping_url(new_u)
+                            subprocess.Popen(["/opt/bin/xrestart"], start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
+                        else:
+                            atomic_write_json(PING_URLS_FILE, pcfg)
+                        msg = f"URL обновлён: {new_u}"
+                    else:
+                        msg, is_err = "Ошибка: некорректный индекс или URL!", True
+                except Exception as e:
+                    msg, is_err = f"Ошибка изменения URL: {e}", True
             elif act == "save_subs":
                 old_subs = json.load(open(SUBS_JSON)) if os.path.exists(SUBS_JSON) else []
                 new_subs = []
