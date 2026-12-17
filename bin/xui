@@ -512,7 +512,7 @@ def render_page(tab="servers", msg="", cmd_out="", add_new=False, is_err=False):
         body = f'<form method="POST" action="/?tab=routing&act=save_routing"><textarea name="content" style="height:380px;">{esc(txt)}</textarea><div class="toolbar" style="margin-top:10px;"><button class="btn green" type="submit">Сохранить и перезапустить</button></div></form>'
     elif tab == "logs":
         logs = sh(f"tail -n 45 {LOG_FILE} 2>/dev/null") or "Лог пуст"
-        body = f'<div class="toolbar"><a class="btn sm" href="/?tab=logs">Обновить</a> <a class="btn sm red" href="/?tab=logs&act=clear_logs" onclick="return confirm('Очистить access.log и error.log?')">Очистить логи</a></div><pre>{esc(logs)}</pre>'
+        body = f'<div class="toolbar"><a class="btn sm" href="/?tab=logs">Обновить</a> <a class="btn sm red" href="/?tab=logs&act=clear_logs" onclick="return confirm(\'Очистить access.log и error.log?\')">Очистить логи</a></div><pre>{esc(logs)}</pre>'
 
     return f"""<!DOCTYPE html>
 <html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
