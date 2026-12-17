@@ -43,6 +43,18 @@ def unquote_plus(s):
     return out.decode("utf-8", "ignore")
 
 
+def url_quote(s):
+    safe = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.~"
+    return "".join(c if c in safe else f"%{ord(c):02X}" for c in str(s))
+
+def parse_form(body):
+    res = {}
+    for pair in body.split("&"):
+        if "=" in pair:
+            k, v = pair.split("=", 1)
+            res.setdefault(unquote_plus(k), []).append(unquote_plus(v))
+    return res
+
 def get_xray_ui():
     running = bool(sh("pidof xray").strip())
     if running:
@@ -377,7 +389,7 @@ def render_ping_urls_card():
     rows = ""
     for idx, u in enumerate(pcfg["urls"]):
         is_act = (u == pcfg["active"])
-        badge = '<span class="badge auto">Активный</span>' if is_act else f'<a class="btn" style="padding:4px 8px;font-size:12px;" href="/?tab=subs&act=set_ping_url&url={urllib.parse.quote(u, safe="")}">Выбрать</a>'
+        badge = '<span class="badge auto">Активный</span>' if is_act else f'<a class="btn" style="padding:4px 8px;font-size:12px;" href="/?tab=subs&act=set_ping_url&url={url_quote(u)}">Выбрать</a>'
         del_btn = f'<a class="btn red" style="padding:4px 8px;font-size:12px;" href="/?tab=subs&act=del_ping_url&idx={idx}" onclick="return confirm(\'Удалить этот URL?\')">Удалить</a>' if len(pcfg["urls"]) > 1 else '<span style="color:#64748b;font-size:12px;">Базовый</span>'
         rows += f"""<tr>
           <td style="width:110px;">{badge}</td>
@@ -780,7 +792,7 @@ def handle_request(conn):
                     else:
                         msg, is_err = "Ошибка: второй балансировщик не найден в 05_routing.json!", True
             elif act == "add_ping_url":
-                form_p = urllib.parse.parse_qs(body)
+                form_p = parse_form(body)
                 new_u = form_p.get("url", [""])[0].strip()
                 if new_u.startswith(("http://", "https://")):
                     pcfg = get_ping_cfg()
@@ -793,7 +805,7 @@ def handle_request(conn):
                 else:
                     msg, is_err = "Ошибка: URL должен начинаться с http:// или https://", True
             elif act == "edit_ping_url":
-                form_p = urllib.parse.parse_qs(body)
+                form_p = parse_form(body)
                 new_u = form_p.get("url", [""])[0].strip()
                 try:
                     idx = int(form_p.get("idx", ["-1"])[0])
