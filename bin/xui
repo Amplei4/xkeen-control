@@ -445,7 +445,7 @@ def render_page(tab="servers", msg="", cmd_out="", add_new=False, is_err=False):
             pen = get_tag_penalty(tag, costs)
             if pen > 0: st += f' <span style="background:#7c2d12;color:#fdba74;padding:2px 6px;border-radius:6px;font-size:11px;font-weight:600;">+{pen} мс</span>'
             m = metrics.get(tag, {})
-            rows += f'<tr{bg}><td><input type="checkbox" class="pchk" name="pool" value="{esc(tag)}" {chk} style="width:16px;height:16px;cursor:pointer;"></td><td><b>{esc(tag)}</b></td><td>{fmt_m(m.get("ping",""),"ping")}</td><td>{fmt_m(m.get("speed",""),"speed")}</td><td>{mb} МБ</td><td>{st}</td><td><a class="btn sm" href="/?act=select&tag={tag}">Выбрать</a></td></tr>'
+            rows += f'<tr{bg}><td><input type="checkbox" class="pchk" name="pool" value="{esc(tag)}" {chk} style="width:16px;height:16px;cursor:pointer;"></td><td><b>{esc(tag)}</b></td><td>{fmt_m(m.get("ping",""),"ping")}</td><td>{fmt_m(m.get("speed",""),"speed")}</td><td>{mb} МБ</td><td>{st}</td><td style="white-space:nowrap;"><a class="btn sm" href="/?act=select&tag={tag}">Выбрать</a> <a class="btn sm" style="background:#0284c7;" href="/?act=ping_one&tag={tag}" onclick="this.textContent=\'...\'">Ping</a> <a class="btn sm" style="background:#0d9488;" href="/?act=speed_one&tag={tag}" onclick="this.textContent=\'...\'">Speed</a></td></tr>'
             if b2_tag:
                 in_pool2 = any(tag.startswith(sel) for sel in selectors2)
                 chk2 = "checked" if in_pool2 else ""
@@ -647,6 +647,14 @@ def handle_request(conn):
             </body></html>""".encode("utf-8")
             conn.sendall(f"HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {len(wait_html)}\r\nConnection: close\r\n\r\n".encode("utf-8") + wait_html)
             return
+        elif act == "ping_one":
+            t_tag = qs.get("tag", "").strip()
+            if t_tag:
+                cmd_out = sh(f"SKIP_COSTS=1 /opt/bin/xserver ping '{t_tag}'")
+        elif act == "speed_one":
+            t_tag = qs.get("tag", "").strip()
+            if t_tag:
+                cmd_out = sh(f"SKIP_COSTS=1 /opt/bin/xserver speed '{t_tag}'")
         elif act == "ping":
             cmd_out = sh("/opt/bin/xserver ping")
         elif act == "speed":

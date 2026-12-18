@@ -38,6 +38,7 @@ PYTAGS
 )
 
 if [ "$1" = "ping" ] || [ "$1" = "speed" ] || [ "$1" = "top" ]; then
+  [ -n "$2" ] && TAGS_FILTER="$2" && SKIP_COSTS=1
   [ -z "$TAGS" ] && echo "Не найдены прокси-серверы в $CONF" && exit 1
 
   TMP_CONF="/tmp/xray_test_$$.json"
