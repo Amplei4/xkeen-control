@@ -635,7 +635,7 @@ def handle_request(conn):
             conn.sendall(f"HTTP/1.1 302 Found\r\nLocation: {loc}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".encode("utf-8"))
             return
         if act == "update_git":
-            cmd_out = sh("/opt/bin/xupdate")
+            subprocess.Popen(["/opt/bin/xupdate"], start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
             wait_html = f"""<!DOCTYPE html><html lang="ru"><head><meta charset="utf-8"><title>Обновление...</title></head>
             <body style="font-family:system-ui,sans-serif;background:#0f172a;color:#f8fafc;display:flex;align-items:center;justify-content:center;height:100vh;margin:0">
             <div style="background:#1e293b;border:1px solid #334155;border-radius:12px;padding:24px;max-width:460px;text-align:center">
