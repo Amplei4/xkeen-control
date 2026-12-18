@@ -57,7 +57,7 @@ all_tags = [t.strip() for t in sys.argv[2].splitlines() if t.strip()]
 flt = [t.strip() for t in sys.argv[3].split() if t.strip()]
 tags = flt if flt else all_tags
 raw = open(sys.argv[4], "r", encoding="utf-8").read()
-data = json.loads(re.sub(r'(^|[^:\])//.*', r'\1', raw))
+data = json.loads(re.sub(r'(^|[^:\\])//.*', r'\1', raw))
 need = set(tags) | {"direct", "block"}
 obs = [ob for ob in data.get("outbounds", []) if ob.get("tag", "").strip() in need]
 inbounds, rules, pairs = [], [], []
