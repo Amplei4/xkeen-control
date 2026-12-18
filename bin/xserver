@@ -346,7 +346,6 @@ PYEOF
     echo "XKeen перезапускается..."
     exit 0
   fi
-  echo "XKeen перезапускается..."
   exit 0
 fi
 
