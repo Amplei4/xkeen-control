@@ -38,7 +38,7 @@ PYTAGS
 )
 
 if [ "$1" = "ping" ] || [ "$1" = "speed" ] || [ "$1" = "top" ]; then
-  [ -n "$2" ] && TAGS_FILTER="$2" && SKIP_COSTS=1
+  [ -n "$2" ] && TAGS_FILTER="$2" && export SKIP_COSTS=1
   [ -z "$TAGS" ] && echo "Не найдены прокси-серверы в $CONF" && exit 1
 
   TMP_CONF="/tmp/xray_test_$$.json"
@@ -51,11 +51,15 @@ if [ "$1" = "ping" ] || [ "$1" = "speed" ] || [ "$1" = "top" ]; then
   }
   trap cleanup EXIT INT TERM
 
-  PAIRS=$(/opt/bin/python3 - "$TMP_CONF" "$TAGS" "$TAGS_FILTER" << 'PYCONF'
-import sys, json
+  PAIRS=$(/opt/bin/python3 - "$TMP_CONF" "$TAGS" "$TAGS_FILTER" "$CONF" << 'PYCONF'
+import sys, json, re
 all_tags = [t.strip() for t in sys.argv[2].splitlines() if t.strip()]
 flt = [t.strip() for t in sys.argv[3].split() if t.strip()]
 tags = flt if flt else all_tags
+raw = open(sys.argv[4], "r", encoding="utf-8").read()
+data = json.loads(re.sub(r'(^|[^:\])//.*', r'\1', raw))
+need = set(tags) | {"direct", "block"}
+obs = [ob for ob in data.get("outbounds", []) if ob.get("tag", "").strip() in need]
 inbounds, rules, pairs = [], [], []
 port = 10911
 for idx, tag in enumerate(tags, 1):
@@ -65,13 +69,13 @@ for idx, tag in enumerate(tags, 1):
     pairs.append(f"{tag}:{port}")
     port += 1
 with open(sys.argv[1], "w", encoding="utf-8") as f:
-    json.dump({"log": {"loglevel": "warning"}, "inbounds": inbounds, "routing": {"rules": rules}}, f, indent=2, ensure_ascii=False)
+    json.dump({"log": {"loglevel": "warning"}, "inbounds": inbounds, "outbounds": obs, "routing": {"rules": rules}}, f, indent=2, ensure_ascii=False)
 print(" ".join(pairs))
 PYCONF
 )
   [ -z "$PAIRS" ] && echo "Список серверов для теста пуст." && exit 1
 
-  GOGC=20 GOMEMLIMIT=40MiB XRAY_LOCATION_ASSET=/opt/etc/xray/dat xray run -c "$CONF" -c "$TMP_CONF" >"$TMP_LOG" 2>&1 &
+  GOGC=20 GOMEMLIMIT=65MiB XRAY_LOCATION_ASSET=/opt/etc/xray/dat xray run -c "$TMP_CONF" >"$TMP_LOG" 2>&1 &
   XPID=$!
 
   /opt/bin/python3 - "$1" "$PING_URL" "$SPEED_URL" "$ROUTING_CONF" "$BALANCER" "$TMP_LOG" "$XPID" $PAIRS << 'PYEOF'
@@ -112,9 +116,9 @@ if not ready:
     sys.exit(1)
 
 def test_ping(tag, port):
-    cmd = ["curl", "-k", "-s", "-I", "-L", "-o", "/dev/null", "-x", f"socks5h://127.0.0.1:{port}", "--connect-timeout", "2", "-m", "4", "-w", "%{http_code}|%{time_starttransfer}\n", ping_url, ping_url]
+    cmd = ["curl", "-k", "-s", "-I", "-L", "-o", "/dev/null", "-x", f"socks5h://127.0.0.1:{port}", "--connect-timeout", "3", "-m", "6", "-w", "%{http_code}|%{time_starttransfer}\n", ping_url, ping_url]
     try:
-        p = subprocess.run(cmd, capture_output=True, text=True, timeout=4.5)
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=6.5)
         lines = [l.strip() for l in p.stdout.strip().splitlines() if "|" in l]
         if lines:
             code, sec = lines[-1].split("|", 1)
@@ -124,9 +128,9 @@ def test_ping(tag, port):
         return "ошибка (таймаут)"
 
 def test_speed(tag, port):
-    cmd = ["curl", "-k", "-s", "-L", "-o", "/dev/null", "--range", "0-2621439", "-x", f"socks5h://127.0.0.1:{port}", "--connect-timeout", "2", "-m", "4", "-w", "%{http_code}|%{speed_download}", speed_url]
+    cmd = ["curl", "-k", "-s", "-L", "-o", "/dev/null", "--range", "0-2621439", "-x", f"socks5h://127.0.0.1:{port}", "--connect-timeout", "3", "-m", "6", "-w", "%{http_code}|%{speed_download}", speed_url]
     try:
-        p = subprocess.run(cmd, capture_output=True, text=True, timeout=4.5)
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=6.5)
         if p.returncode in (0, 28) and "|" in p.stdout:
             code, spd = p.stdout.strip().split("|", 1)
             spd_val = float(spd or 0)
