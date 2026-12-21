@@ -27,10 +27,10 @@ cp "$DIR/configs/"*.json /opt/etc/xray/configs/
 # Автоматически включаем лимит памяти для роутеров с 256 МБ ОЗУ (Keenetic Viva)
 MEM_TOTAL=$(awk '/MemTotal:/ {print $2}' /proc/meminfo)
 if [ "$MEM_TOTAL" -lt 300000 ]; then
-  echo "Обнаружено <= 256 МБ ОЗУ: включаем GOMEMLIMIT=45MiB"
+  echo "Обнаружено <= 256 МБ ОЗУ: включаем GOMEMLIMIT=65MiB"
   for INIT_F in /opt/etc/init.d/S99xkeen /opt/sbin/xkeen; do
     if [ -f "$INIT_F" ] && ! grep -q "GOMEMLIMIT" "$INIT_F"; then
-      sed -i '2i export GOGC=30\nexport GOMEMLIMIT=45MiB' "$INIT_F"
+      sed -i '2i export GOGC=30\nexport GOMEMLIMIT=65MiB' "$INIT_F"
     fi
   done
 fi
