@@ -1,4 +1,5 @@
 #!/bin/sh
+grep -q '^nameserver' /var/resolv.conf 2>/dev/null || printf "nameserver 127.0.0.1\nnameserver 1.1.1.1\n" >> /var/resolv.conf
 
 get_pids() {
   ps | grep "[{]xui}" | awk '{print $1}'
