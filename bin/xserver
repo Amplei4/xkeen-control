@@ -488,20 +488,45 @@ echo "Активен : ${ACTIVE_TAG:-балансируется...}"
 
 echo ""
 echo "=== Трафик по профилям ==="
-for TAG in $TAGS; do
-  BYTES=$(echo "$STATS_OUT" | awk -v t="outbound>>>$TAG>>>traffic>>>downlink" '
-    $0 ~ t { f=1; next }
-    f && /"value"/ { gsub(/[^0-9]/, "", $0); print $0; exit }
-  ')
-  [ -z "$BYTES" ] && BYTES=0
-  MB=$(echo "$BYTES" | awk '{printf "%.2f МБ", $1 / 1048576}')
+/opt/bin/python3 - "$TAGS" "$OVERRIDE" "$ACTIVE_TAG" "$STATS_OUT" << 'PYSTATS'
+import sys, json
 
-  MARK=""
-  if [ "$TAG" = "$OVERRIDE" ]; then
-    MARK="  <-- ВЫБРАН ВРУЧНУЮ"
-  elif [ -z "$OVERRIDE" ] && [ "$TAG" = "$ACTIVE_TAG" ]; then
-    MARK="  <-- АКТИВЕН"
-  fi
+tags = [t.strip() for t in sys.argv[1].splitlines() if t.strip()]
+override = sys.argv[2].strip()
+active_tag = sys.argv[3].strip()
+raw_stats = sys.argv[4]
 
-  printf "%-15s : %-10s%s\n" "$TAG" "$MB" "$MARK"
-done
+down = {}
+try:
+    data = json.loads(raw_stats)
+    for item in data.get("stat", []):
+        name = item.get("name", "")
+        if name.startswith("outbound>>>") and name.endswith(">>>traffic>>>downlink"):
+            parts = name.split(">>>")
+            if len(parts) == 4:
+                down[parts[1]] = int(item.get("value", 0))
+except Exception:
+    cur = None
+    for line in raw_stats.splitlines():
+        s = line.strip()
+        if s.startswith('"name"'):
+            parts = s.split('"')
+            if len(parts) >= 4:
+                cur = parts[3]
+        elif cur and s.startswith('"value"'):
+            digits = "".join(ch for ch in s if ch.isdigit())
+            if cur.startswith("outbound>>>") and cur.endswith(">>>traffic>>>downlink"):
+                p4 = cur.split(">>>")
+                if len(p4) == 4:
+                    down[p4[1]] = int(digits or 0)
+            cur = None
+
+for tag in tags:
+    mb = f"{down.get(tag, 0) / 1048576:.2f} МБ"
+    mark = ""
+    if tag == override:
+        mark = "  <-- ВЫБРАН ВРУЧНУЮ"
+    elif not override and tag == active_tag:
+        mark = "  <-- АКТИВЕН"
+    print(f"{tag:<15} : {mb:<10}{mark}")
+PYSTATS
