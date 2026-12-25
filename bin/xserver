@@ -522,7 +522,12 @@ except Exception:
             cur = None
 
 for tag in tags:
-    mb = f"{down.get(tag, 0) / 1048576:.2f} МБ"
+    b = down.get(tag, 0)
+    if 0 < b < 1048576:
+        kb = b / 1024
+        mb = f"{kb:.1f} КБ" if kb >= 1 else f"{kb:.2f} КБ"
+    else:
+        mb = f"{b / 1048576:.2f} МБ"
     mark = ""
     if tag == override:
         mark = "  <-- ВЫБРАН ВРУЧНУЮ"
